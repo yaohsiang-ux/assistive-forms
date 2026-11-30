@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-ocSUoc9BjCrt8EPz6e653XMCnTE3Egl0PtMODZJ5TSs=' 'sha256-UwBy4KPMaRk+Lr9n3RsxSJ9UGqPL6UlZman6x7DlJrQ='; style-src 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; manifest-src 'self'; connect-src 'self' https://*.ts.net:*; worker-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-K67BpSgrQF84pTeZTfE+1ZLB+iGbfBaIEw6lW6/DTAg=' 'sha256-1h9/eA4y9ol9SsOnET60HzcpZUHLvLbf7oZMepi59Hk='; style-src 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; manifest-src 'self'; connect-src 'self' https://*.ts.net:*; worker-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <title>輔具報告填寫器</title>
 <link rel="manifest" href="manifest.webmanifest">
@@ -155,6 +155,13 @@ body:not(.phmode) .card.viauni:not(.has){display:none}
 #mark .mk-ask{display:flex;gap:6px;padding:6px 10px}
 #mark .mk-ask input{flex:1;min-width:0;padding:10px 11px;border-radius:10px;border:1px solid #57534e;background:#fff;color:#111;font-size:16px}
 .fhint{font-size:12px;color:var(--muted);margin-top:3px}
+.fhint .lnk{background:none;border:0;padding:0 0 0 8px;font:inherit;color:var(--orange);text-decoration:underline;cursor:pointer;white-space:nowrap}
+.seatback{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:8px;font-size:12px;color:var(--muted)}
+.chip.sug{padding:6px 11px;font-size:14px;border-radius:7px;background:var(--bg)}
+.chip.sug.on{background:var(--bg);border:2px solid var(--fg);color:var(--fg);font-weight:700}
+.seatrow{display:flex;align-items:center;gap:8px;margin:9px 0;font-size:14px}
+.seatrow span{flex:1}
+.seatrow .fld{width:84px;flex:none;text-align:center}
 footer#foot{position:fixed;left:0;right:0;bottom:0;z-index:20;background:var(--bg);
   border-top:1px solid var(--line);padding:9px 12px calc(env(safe-area-inset-bottom) + 9px);
   display:flex;gap:8px;align-items:center}
@@ -354,7 +361,7 @@ footer .st{flex:1;font-size:12px;color:var(--muted);line-height:1.35;min-width:0
          每次匯出都從原檔重新建一份再寫，不沿用上一次改過的內容。
          有附照片時，另外只「新增」照片檔並在關聯表、類型表各加一行，原有的檔案一個位元組都不動。
    ══════════════════════════════════════════════════════════ */
-const VERSION = "v12";
+const VERSION = "v14";
 const NS_W   = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const NS_W14 = "http://schemas.microsoft.com/office/word/2010/wordml";
 const NS_MC  = "http://schemas.openxmlformats.org/markup-compatibility/2006";
@@ -695,7 +702,7 @@ function parseDoc(xmlDoc) {
     }
     const full = text.join("").trim();
     const bare = !items.length;
-    const alts = bare && (full.length > 60 || RE_SECTION.test(full)) ? [] : altsOf(toks, tIdx);
+    const alts = bare && (full.length > 60 || RE_SECTION.test(full)) ? [] : altsOf(toks, tIdx, !bare);
     if (bare && !alts.length) { if (full) { blocks.push({ kind: "head", text: full, tr: curTr, tc: curTc, anchor: curP, ti: firstT(toks) }); prevText = full; } return; }
     for (const a of alts) items.push(a);
     const blk = { kind: "q", text: full, items: [], tr: curTr, tc: curTc, anchor: curP, ti: firstT(toks), altOnly: bare };
@@ -1088,13 +1095,16 @@ const ALT_STOP = "\\s\\u3000\\u0001()（）\\[\\]【】「」:：，,、;；。�
 const RE_ALT = new RegExp("[^/／" + ALT_STOP + "]+(?:[/／][^/／" + ALT_STOP + "]+)+", "g");
 const RE_ALT_CTX = new RegExp("([^/／" + ALT_STOP + "]{1,8})[(（]?$");   // 選項前面緊鄰的字（例如「中風偏癱(」），拿來標示這一組是誰的
 const ALT_DIR = "左右前後上下內外頸胸腰薦雙單";
+/* 「(含甲、乙)」：題目括號裡用頓號列出的幾種情形（例：「以下肢承重方式轉位能力(含主動、被動)：□可 □否」），一樣可以點來框（v13，負責人 11/30）。
+   只認很窄的寫法：括號以「含」開頭、裡面全是中文字與頓號、兩到六項、每項最多六個字；而且這一行自己要有方框或填空（整行只是說明文字的不算）。 */
+const RE_HAN = /[(（]含([\u4e00-\u9fff]{1,6}(?:、[\u4e00-\u9fff]{1,6}){1,5})[)）]/g;
 const RE_SECTION = /^[一二三四五六七八九十]+[、．.]|^【.+】$/;
 function runFramed(t) {
   const r = t.parentNode, b = r && isEl(r, NS_W, "r") ? kid(kid(r, NS_W, "rPr"), NS_W, "bdr") : null;
   if (!b) return false;
   const v = wAttr(b, "val"); return v !== "none" && v !== "nil";
 }
-function altsOf(toks, tIdx) {
+function altsOf(toks, tIdx, han) {                 // han＝這一行有方框或填空：連「(含甲、乙)」一起認
   let str = ""; const map = [];                    // map[i]＝整段文字的第 i 個字，落在哪個文字節點的第幾個字
   for (const k of toks) {
     if (k.k !== "t") { str += "\u0001"; map.push(null); continue; }
@@ -1116,6 +1126,26 @@ function altsOf(toks, tIdx) {
         ALT_DIR.includes(la) && ALT_DIR.includes(fz) && la !== fz) {
       a.gs = a.ge - 1; a.text = la; z.ge = z.gs + 1; z.text = fz;
     }
+    const parts = toParts(bits);
+    if (!parts) continue;
+    const s0 = parts[0].segs[0];
+    const cm = RE_ALT_CTX.exec(str.slice(Math.max(0, m.index - 10), m.index));
+    out.push({ type: "alt", id: "a" + s0.ti + "." + s0.a, label: raw, ctx: cm ? cm[1] : "", parts, orig: framedOf(parts) });
+  }
+  if (han) {
+    RE_HAN.lastIndex = 0;
+    while ((m = RE_HAN.exec(str))) {
+      const bits = []; let at = m.index + 2;         // 跳過「(含」
+      for (const piece of m[1].split("、")) { bits.push({ text: piece, gs: at, ge: at + piece.length }); at += piece.length + 1; }
+      const parts = toParts(bits);
+      if (!parts) continue;
+      const s0 = parts[0].segs[0], id = "a" + s0.ti + "." + s0.a;
+      if (out.some(x => x.id === id)) continue;      // 同一個位置已經有斜線選項了：不重複認
+      out.push({ type: "alt", id, label: m[1], ctx: "", han: true, parts, orig: framedOf(parts) });
+    }
+  }
+  return out;
+  function toParts(bits) {                           // 每個選項落在哪幾個文字節點的哪幾個字；中間夾了不是文字的東西（方框、填空）就不認
     const parts = bits.map(b => {
       const segs = [];
       for (let i = b.gs; i < b.ge; i++) {
@@ -1126,13 +1156,9 @@ function altsOf(toks, tIdx) {
       }
       return { text: b.text, segs };
     });
-    if (parts.some(x => !x || !x.segs.length)) continue;
-    const s0 = parts[0].segs[0];
-    const cm = RE_ALT_CTX.exec(str.slice(Math.max(0, m.index - 10), m.index));
-    out.push({ type: "alt", id: "a" + s0.ti + "." + s0.a, label: raw, ctx: cm ? cm[1] : "", parts,
-               orig: parts.map((x, i) => x.segs.every(g => runFramed(g.t)) ? i : -1).filter(i => i >= 0).join(",") });
+    return parts.some(x => !x || !x.segs.length) ? null : parts;
   }
-  return out;
+  function framedOf(parts) { return parts.map((x, i) => x.segs.every(g => runFramed(g.t)) ? i : -1).filter(i => i >= 0).join(","); }
 }
 
 /* ── 表格裡「一格只有一個方框」的勾選表：同一列併成一題，選項名稱取欄位標題 ── */
@@ -1517,8 +1543,9 @@ function paraBare(p, brOk) {                       // 這一段沒有字、沒�
   // 書籤：只放行 Word 自己留的「回到上次編輯位置」（_GoBack），而且起訖都在這一段裡；其他書籤可能被別處引用，不動
   const bs = Array.from(p.getElementsByTagNameNS(NS_W, "bookmarkStart")), be = Array.from(p.getElementsByTagNameNS(NS_W, "bookmarkEnd"));
   if (bs.length || be.length) {
-    const go = new Set(bs.filter(e => wAttr(e, "name") === "_GoBack").map(e => wAttr(e, "id"))), ends = be.map(e => wAttr(e, "id"));
-    if (bs.length !== go.size || ends.length !== go.size || !ends.every(id => go.has(id))) return false;
+    const go = new Set(bs.filter(e => wAttr(e, "name") === "_GoBack").map(e => wAttr(e, "id")).filter(Boolean));
+    const ends = new Set(be.map(e => wAttr(e, "id")).filter(Boolean));       // 起點、終點各自不重複，而且一個對一個（v13）
+    if (bs.length !== go.size || be.length !== go.size || ends.size !== go.size || [...ends].some(id => !go.has(id))) return false;
   }
   if (p.getElementsByTagNameNS(NS_MC, "AlternateContent").length || p.getElementsByTagNameNS("http://schemas.openxmlformats.org/officeDocument/2006/math", "oMath").length) return false;
   const brs = p.getElementsByTagNameNS(NS_W, "br");
@@ -2990,6 +3017,7 @@ function isSection(t) { return /^[一二三四五六七八九十]+[、．.]/.tes
 async function startEditor(o) {              // o: {mode, ab, name, values, auto, caseId, rid, outName}
   const d = await openDocx(o.ab, o.values);
   if (!d.model.fields.length) throw new Error("這份文件裡找不到可勾選或可填寫的欄位");
+  const seatRule = await seatRuleGet();           // 座椅尺寸的加減值（v14）
   Object.assign(S, { mode: o.mode, ab: o.ab, name: o.name, model: d.model, values: o.values || {}, auto: o.auto || {}, no: o.no || {},
                      caseId: o.caseId || "", rid: o.rid || "", outName: o.outName || "", dirty: false });
   endSession();
@@ -3001,12 +3029,17 @@ async function startEditor(o) {              // o: {mode, ab, name, values, auto
   for (const k of Object.keys(S.values)) if (!ids.has(k)) delete S.values[k];
   for (const k of Object.keys(S.auto)) if (!ids.has(k)) delete S.auto[k];
   for (const k of Object.keys(S.no)) if (!ids.has(k)) delete S.no[k];
+  S.seatRule = seatRule;
+  const seatNew = seatApply(d.model, S.values, S.no, seatRule, true, null);   // 座椅尺寸：只補空格，之前算好的不動（v14）
+  S.seatSu = seatSuNow(d.model, S.values, seatRule);   // 座椅那邊現在的單位（之後換單位時拿來比）
   $("fname").textContent = o.title || o.name.replace(/\.docx$/i, "");
   $("reset").hidden = o.mode === "case";
   $("search").value = "";
   freezeEditor(false);
   show("editor"); render();
   $("status").textContent = d.model.integ.ok ? "—" : "";
+  if (seatNew.dirty) save();
+  if (seatNew.n) toast("已依身體量測自動算出 " + seatNew.n + " 格座椅尺寸（標「自動算」的），請看一下");
 }
 function render() {
   const app = $("app"), jump = $("jump");
@@ -3017,6 +3050,12 @@ function render() {
   const ig = S.model.integ;
   if (!ig.ok) frag.appendChild(mk("div", "note bad",
     "這份模板有 " + (ig.missing + ig.dup + ig.extra + ig.dupId) + " 個勾選項對不上，為了不弄壞文件，這一份不能匯出。請把這份模板的編號告訴 Claude。"));
+  const seatWhy = seatScan(S.model).why;          // 很像輪椅報告書、但格子對不齊（v14）：講清楚這一份不會自動算
+  if (seatWhy) { const n = mk("div", "note warn", "這份文件的座椅尺寸不會自動算（" + seatWhy + "），請自己填。"); n.id = "seat-why"; frag.appendChild(n); }
+  if (seatRuleLost && seatMap(S.model)) {          // 存過的加減值這一次讀不出來：先用預設的，但要講（固定寫在最上面，不會被別的訊息蓋掉）
+    const n = mk("div", "note warn", "讀不到手機裡存的座椅尺寸加減值，這一份先用預設的（座寬＋" + SEAT_DEF.w + "、座深−" + SEAT_DEF.d + "、腿靠長度與扶手高度不加減）。要用你自己的，請到座椅尺寸按「改加減值」再存一次。");
+    n.id = "seat-lost"; frag.appendChild(n);
+  }
   let sn = 0;
   for (const b of S.model.blocks) {
     if (b.kind === "head") {
@@ -3034,6 +3073,7 @@ function render() {
   app.appendChild(frag);
   app.querySelectorAll(".card.delctl").forEach(x => x._paint && x._paint());   // 卡片都放上去之後，才標得出「整張刪掉」的那幾題
   app.querySelectorAll(".card.unictl, .card.viauni").forEach(x => x._tell && x._tell());   // 使用理由：會寫在哪一列的提示、逐列格子要不要顯示
+  seatPaint();                                    // 座椅尺寸的說明、建議值（v14）
   refreshCount(); growAll();
 }
 function delCard(b) {
@@ -3086,7 +3126,14 @@ async function remodelWith(mutate, show) {
     const prev = { model: S.model, values: S.values, auto: S.auto, no: S.no };
     S.model = d.model; S.values = vals; S.auto = auto; S.no = no;
     try { render(); }
-    catch (e) { Object.assign(S, prev); try { render(); } catch (e2) {} throw e; }   // 新的畫不出來：退回原本的草稿與畫面，不存
+    catch (e) {                                    // 新的畫不出來：退回原本的草稿與畫面，不存；搜尋的篩選與捲動位置一起還原（v13）
+      Object.assign(S, prev);
+      try { render(); if ($("search").value.trim()) $("search").dispatchEvent(new Event("input")); window.scrollTo(0, y); }
+      catch (e2) {                                 // 連原本的都畫不出來（照理不會發生）：畫到一半的卡片不留在畫面上，改放一句說明；草稿沒有動，離開再進來就好
+        try { const app = $("app"); app.textContent = ""; app.appendChild(mk("div", "note bad", "畫面畫不出來。已經填的內容都還在：請按左上角「‹」離開這一份，再重新進來。")); } catch (e3) {}
+      }
+      throw e;
+    }
     save();
     if ($("search").value.trim()) $("search").dispatchEvent(new Event("input"));
     const el = show && seq ? document.querySelector('.card[data-xrow="' + seq + '"]') : null;
@@ -3224,6 +3271,7 @@ function card(b) {
     const rm = mk("button", "btn sm", "移除這一列"); rm.type = "button"; rm.dataset.xrm = b.xrow; rm.onclick = () => xrowRemove(b);
     bar.appendChild(rm); c.appendChild(bar);
   }
+  seatDecor(c, b);                                 // 身體量測、座椅尺寸的格子：加說明列與連動（v14）
   return c;
 }
 /* 「甲/乙」：點一下把那一邊框起來，再點一下取消 */
@@ -3631,7 +3679,10 @@ $("search").oninput = e => {
 };
 $("reset").onclick = () => {
   if (!confirm("清空這份的所有勾選與填寫？（原本的檔案不會變）")) return;
-  S.values = {}; S.auto = {}; S.no = {}; S.dirty = true; flush(); render(); toast("已清空");
+  S.values = {}; S.auto = {}; S.no = {};
+  seatApply(S.model, S.values, S.no, seatRuleNow(), true, null);   // 檔案裡本來就有身體量測：座椅尺寸的空格照樣補（v14）
+  S.seatSu = seatSuNow(S.model, S.values, seatRuleNow());           // 單位也回到檔案原本勾的：換單位的提醒要拿這個比
+  S.dirty = true; flush(); render(); toast("已清空");
 };
 function freezeEditor(on) {                      // 鎖住／解開整個填寫畫面（鎖住時點不到、打不了字）
   for (const id of ["bar", "app", "foot"]) $(id).inert = !!on;
@@ -4047,6 +4098,309 @@ function applyAuto(model, values, auto, no, mapped) {
   }
 }
 
+/* ── 輪椅座椅尺寸：依身體量測自動算（v14） ─────────────────
+   負責人 11/30 定的算法（公分）：座寬＝坐面最寬處＋4、座深＝臀至膝窩−2、腿靠長度＝膝窩至腳底、扶手高度＝肩峰高度−上臂垂直高。
+   椅背高跟軀幹控制有關，不自動填，只給三個建議值讓人點。加減值可以在填寫畫面改（存在手機裡）。
+   規則（寧可不算，也不算錯、不偷偷改）：
+   · 只看文件結構：「身體量測」六格、「座椅尺寸」五格、兩處「公分／英吋」都剛好各找到一個才啟用（目前是編號 01、02）
+   · 身體量測那一格要是單純的數字才算；單位那兩個方框要剛好勾一個
+   · 只填「空著、而且你沒動過」的格子；你動過（含清空）的不再自動算，按「改回自動算」才會回來
+   · 開啟報告時只補空格，之前算好的不重算；改了某一格身體量測，只重算用到那一格的尺寸
+   · 匯出、整案分享不會新算：數字只有在填寫畫面出現過才會進報告
+   「這一格是自動算的」記在 S.no[代號] ＝ "seat=當時算出來的數字"。S.no 原本的意思是「你動過」（有值就算），所以：
+   基本資料的自動帶入（applyAuto 只管 S.auto）不會碰它；退回舊版時舊版把它當成你自己填的，數字不會不見；
+   你一打字，setVal 就把它改回 1（＝你的）。 */
+const SEAT_DEF = { w: 4, d: 2, l: 0, h: 0 };          // 座寬加、座深減、腿靠長度加、扶手高度加（公分）
+const SEAT_BACK = 2.5;                                 // 椅背高第一個建議值：肩胛下角高減這麼多（公分）
+const SEAT_MARK = "seat=";
+const SEAT_SRC = { W: /^坐面最寬處\s*[：:]$/, D: /^臀至膝窩\s*[：:]$/, L: /^膝窩至腳底\s*[：:]$/,
+                   SC: /^肩胛下角高\s*[：:]$/, AC: /^肩峰高度\s*[：:]$/, UA: /^上臂垂直高\s*[：:]$/ };
+const SEAT_TGT = { w: /^[(（]C[)）]\s*座寬(?:[(（][^()（）]{1,20}[)）])?\s*[：:]$/, d: /^[(（]D[)）]\s*座深\s*[：:]$/, l: /^[(（]E[)）]\s*腿靠長度\s*[：:]$/,
+                   b: /^[(（]F[)）]\s*椅背高度?\s*[：:]$/, h: /^[(（]H[)）]\s*扶手高度\s*[：:]$/ };
+const SEAT_NAME = { W: "坐面最寬處", D: "臀至膝窩", L: "膝窩至腳底", SC: "肩胛下角高", AC: "肩峰高度", UA: "上臂垂直高" };
+const SEAT_ALT = { W: "臀寬", SC: "腋窩高", UA: "上臂長" };      // 同一題後面的替代量法方框：勾了就用這個名稱顯示（算法不變）
+const SEAT_DEP = { W: ["w"], D: ["d"], L: ["l"], SC: [], AC: ["h"], UA: ["h"] };   // 改了這一格身體量測，要重算哪幾格
+const SEAT_TNAME = { w: "座寬", d: "座深", l: "腿靠長度", h: "扶手高度", b: "椅背高" };
+const SEAT_AUTO = ["w", "d", "l", "h"];
+const SEAT_MAPS = new WeakMap();
+const seatRuleNow = () => S.seatRule || SEAT_DEF;
+const seatAv = (no, id) => typeof no[id] === "string" && no[id].startsWith(SEAT_MARK) ? no[id].slice(SEAT_MARK.length) : undefined;   // 這一格是自動算的話，當時算出來的值
+function seatRuleOk(r) {                               // 四個數字都要在 −20～20 之間，否則整組不用
+  if (!r || typeof r !== "object") return null;
+  const o = {};
+  for (const k of SEAT_AUTO) { const n = r[k]; if (typeof n !== "number" || !isFinite(n) || Math.abs(n) > 20) return null; o[k] = Math.round(n * 10) / 10; }
+  return o;
+}
+let seatRuleLost = false;                              // 這一次讀不到（或讀到壞掉的）手機裡存的加減值——跟「從來沒設過」不一樣，要講
+async function seatRuleGet() {
+  let r = null; seatRuleLost = false;
+  try { r = await kvGet("seatRule", null); } catch (e) { seatRuleLost = true; }
+  const ok = seatRuleOk(r); if (r != null && !ok) seatRuleLost = true;
+  return ok || Object.assign({}, SEAT_DEF);
+}
+function seatScan(model) {                             // 回傳 { m, why }：m＝這份文件的身體量測、座椅尺寸各是哪幾格（對不齊就是 null）；why＝差一點點而沒啟用的原因
+  if (SEAT_MAPS.has(model)) return SEAT_MAPS.get(model);
+  const src = {}, tgt = {}, alt = {}, at = {}; let bu = null, su = null, buT, suT, dup = false;
+  const flat = b => ci(String(b.text || "")).replace(/[□■▓☑☐\s]/g, "");      // 範本裡有長得一樣的相容字（例：編號 01 的「度」），先換成一般字再比
+  const unitOf = b => {                                // 這張卡片是不是「公分／英吋」二選一
+    const cbs = b.items.filter(i => i.type === "cb");
+    if (cbs.length !== 2 || b.items.some(i => i.type === "txt")) return null;
+    const cm = cbs.find(i => ci(i.label) === "公分"), inch = cbs.find(i => ci(i.label) === "英吋");
+    return cm && inch ? [cm, inch] : null;
+  };
+  const B = model.blocks;
+  for (let i = 0; i < B.length; i++) {
+    const b = B[i]; if (!Array.isArray(b.items) || b.delCtl || b.addCtl || b.uniCtl) continue;
+    const u = unitOf(b), t = flat(b);
+    if (u && t === "公分英吋" && i > 0 && /數據之長度單位為[：:]$/.test(flat(B[i - 1]))) { if (bu) dup = true; bu = u; buT = b.tblNo; }
+    else if (u && /座椅長度單位為[：:]公分英吋$/.test(t)) { if (su) dup = true; su = u; suT = b.tblNo; }
+    for (const f of b.items) {
+      if (f.type !== "txt" || f.kind !== "text" || (f.opts && f.opts.length)) continue;
+      const x = ci(String(f.ctx || "")).trim();
+      for (const k in SEAT_SRC) if (SEAT_SRC[k].test(x)) {
+        if (src[k]) dup = true; src[k] = f; at[k] = b.tblNo;
+        if (SEAT_ALT[k]) {
+          const pick = blk => blk && Array.isArray(blk.items) ? blk.items.find(z => z.type === "cb" && ci(z.label) === SEAT_ALT[k]) : null;
+          const c = pick(b) || (B[i + 1] && flat(B[i + 1]) === "(" + SEAT_ALT[k] + ")" ? pick(B[i + 1]) : null);
+          if (c) alt[k] = c;
+        }
+      }
+      for (const k in SEAT_TGT) if (SEAT_TGT[k].test(x)) { if (tgt[k]) dup = true; tgt[k] = f; at[k] = b.tblNo; }
+    }
+  }
+  const sk = Object.keys(SEAT_SRC), tk = Object.keys(SEAT_TGT), res = { m: null, why: "" };
+  const lostS = sk.filter(k => !src[k]), lostT = tk.filter(k => !tgt[k]);
+  const sameTbl = !!bu && !!su && buT !== undefined && suT !== undefined && sk.every(k => !src[k] || at[k] === buT) && tk.every(k => !tgt[k] || at[k] === suT);
+  if (!dup && bu && su && !lostS.length && !lostT.length && sameTbl) {
+    const role = new Map();
+    for (const k of sk) role.set(src[k].id, { t: "src", k });
+    for (const k of tk) role.set(tgt[k].id, { t: "tgt", k });
+    for (const c of bu.concat(su)) role.set(c.id, { t: "unit", seat: su.includes(c) });
+    for (const k in alt) role.set(alt[k].id, { t: "alt" });
+    if (role.size === sk.length + tk.length + 4 + Object.keys(alt).length) res.m = { src, tgt, alt, bu, su, role };   // 同一格不能身兼兩個角色
+    else res.why = "有格子重複";
+  } else if (sk.length + tk.length - lostS.length - lostT.length >= 8) {          // 差一點點：把原因講出來，不要悶著不算
+    const why = [];
+    if (lostS.length || lostT.length) why.push("找不到「" + lostS.map(k => SEAT_NAME[k]).concat(lostT.map(k => SEAT_TNAME[k])).join("」「") + "」那一格");
+    if (dup) why.push("有格子重複");
+    if (!bu || !su) why.push("找不到「公分／英吋」的方框");
+    else if (!sameTbl) why.push("格子不在同一張表");
+    res.why = why.join("、");
+  }
+  SEAT_MAPS.set(model, res);
+  return res;
+}
+function seatMap(model) { return seatScan(model).m; }
+function seatSuNow(model, values, rule) { return seatMap(model) ? seatCalc(model, values, rule).su : null; }   // 座椅那邊現在的單位（沒啟用或沒勾清楚是 null）
+function seatNum(s) {                                  // 只認單純的數字（全形數字也可以）；其他寫法一律不算
+  const t = String(s == null ? "" : s).replace(/[０-９．]/g, ch => ch === "．" ? "." : String.fromCharCode(ch.charCodeAt(0) - 0xFEE0)).trim();
+  if (!/^\d{1,3}(?:\.\d{1,2})?$/.test(t)) return null;
+  const n = Number(t); return n > 0 && n <= 300 ? n : null;
+}
+function seatFmt(cm, unit) {                           // 公分取到小數一位；英吋取到 0.5
+  const v = unit === "in" ? Math.round(cm / 2.54 * 2) / 2 : Math.round(cm * 10) / 10;
+  return isFinite(v) && v > 0 ? String(v) : null;
+}
+/* 每一格算出來的結果：{ v, why }＝算得出來；{ wait: [還缺哪幾格] }；{ err: 為什麼不算 }。su＝座椅那邊現在的單位（沒勾清楚是 null） */
+function seatCalc(model, vals, rule) {
+  const m = seatMap(model); if (!m) return null;
+  const get = f => vals[f.id] !== undefined ? vals[f.id] : f.orig;
+  const unit = u => { const a = !!get(u[0]), b = !!get(u[1]); return a === b ? null : a ? "cm" : "in"; };
+  const bu = unit(m.bu), su = unit(m.su), mixed = bu !== "cm" || su !== "cm";
+  const name = k => (m.alt[k] && get(m.alt[k])) ? SEAT_ALT[k] : SEAT_NAME[k];
+  const uname = u => u === "in" ? " 英吋" : " 公分";
+  const raw = {}, cm = {};
+  for (const k in m.src) { raw[k] = String(get(m.src[k]) || "").trim(); const n = seatNum(raw[k]); cm[k] = n === null || !bu ? null : (bu === "in" ? n * 2.54 : n); }
+  const sign = n => n === 0 ? "" : (n > 0 ? "＋" : "−") + Math.abs(n) + (mixed ? " 公分" : "");
+  const unitErr = !bu || !su ? "「公分／英吋」要剛好勾一個才能自動算" : "";
+  const one = (keys, add, expr) => {
+    if (unitErr) return { err: unitErr };
+    const miss = keys.filter(k => !raw[k]); if (miss.length) return { wait: miss.map(name) };
+    const odd = keys.filter(k => cm[k] === null); if (odd.length) return { err: "「" + odd.map(name).join("」「") + "」不是單純的數字，沒有自動算" };
+    const v = seatFmt(expr() + add, su);
+    if (v === null) return { err: "算出來不是正的數字，沒有自動算" };
+    return { v, why: keys.map(k => name(k) + " " + raw[k] + (mixed ? uname(bu) : "")).join("−") + sign(add) + (mixed ? "，換算成" + uname(su).trim() : "") };
+  };
+  const out = { unitErr, su, w: one(["W"], rule.w, () => cm.W), d: one(["D"], -rule.d, () => cm.D), l: one(["L"], rule.l, () => cm.L),
+                h: one(["AC", "UA"], rule.h, () => cm.AC - cm.UA), back: [] };
+  if (!unitErr) {
+    const add = (label, x) => { const v = x === null ? null : seatFmt(x, su); if (v !== null) out.back.push({ label, v }); };
+    add(name("SC") + "−" + SEAT_BACK + (mixed ? " 公分" : ""), cm.SC === null ? null : cm.SC - SEAT_BACK);
+    add(name("SC"), cm.SC);
+    add(name("AC"), cm.AC);
+  }
+  return out;
+}
+function seatPut(f, v, values, no) { if (v === f.orig) delete values[f.id]; else values[f.id] = v; no[f.id] = SEAT_MARK + v; }   // 放進自動算的值並做記號（跟檔案原值一樣就不另外存值）
+/* 把算出來的數字放進草稿。keep＝之前算好的不動（只補空格）；only＝只處理這幾格（null＝全部）。
+   回傳 { n: 新放了幾格, dirty: 草稿有沒有任何變動（要存檔） } */
+function seatApply(model, values, no, rule, keep, only) {
+  const m = seatMap(model), st = { n: 0, dirty: false }; if (!m) return st;
+  const calc = seatCalc(model, values, rule);
+  for (const k of SEAT_AUTO) {
+    const f = m.tgt[k], id = f.id, eff = String(values[id] !== undefined ? values[id] : f.orig);
+    let av = seatAv(no, id);
+    if (av !== undefined && av !== eff) { no[id] = 1; av = undefined; st.dirty = true; }     // 記號跟格子裡的字對不上：當成你自己填的
+    if (av === undefined && (no[id] || eff)) continue;                                        // 你動過，或格子裡本來就有字
+    const has = av !== undefined;
+    if (has && keep) continue;
+    if (only && !only.has(k)) continue;
+    const r = calc[k];
+    if (r.v === undefined) {                       // 現在算不出來：收回＝變成空白。檔案原本有字的話存一個空字串蓋掉它（交給自動算之後就不再回到原值，
+      if (has && !calc.unitErr) { if (f.orig) values[id] = ""; else delete values[id]; delete no[id]; st.dirty = true; }   // 免得原值在換過的單位下復活；之後算得出來會再補）
+      continue;                                    // 單位還沒勾清楚（換單位換到一半）不收回：數字與記號留著，等勾成一個再重算
+    }
+    if (has && av === r.v) continue;
+    seatPut(f, r.v, values, no); st.n++; st.dirty = true;
+  }
+  return st;
+}
+function seatLive(only) {                              // 填寫畫面上：重算、重畫、有變就存
+  if (!S.model || !seatMap(S.model)) return;
+  const st = seatApply(S.model, S.values, S.no, seatRuleNow(), false, only);
+  seatPaint();
+  if (st.dirty) save();
+}
+function seatReauto(k) {                               // 「改回自動算」：這一格重新交給自動算
+  const m = S.model && seatMap(S.model); if (!m) return;
+  const f = m.tgt[k], r = seatCalc(S.model, S.values, seatRuleNow())[k]; if (r.v === undefined) return;
+  seatPut(f, r.v, S.values, S.no);
+  save(); seatPaint();
+}
+function seatPick(v) {                                 // 椅背高的建議值：點了才填，再點一下取消（算你自己填的）
+  const m = S.model && seatMap(S.model); if (!m) return;
+  const f = m.tgt.b;
+  setVal(f, String(cur(f) || "") === v ? "" : v);
+  seatPaint();
+}
+function seatUnitTell() {                              // 座椅單位換了（或從沒勾清楚變成勾清楚）：自動算的會照新單位算，你自己填的不會——照實講，請你確認
+  const m = S.model && seatMap(S.model); if (!m) return;
+  const calc = seatCalc(S.model, S.values, seatRuleNow()), su = calc.su; if (!su) return;   // 兩個都勾或都沒勾：還沒換完
+  const was = S.seatSu; S.seatSu = su;
+  if (was === su) return;
+  const un = su === "in" ? "英吋" : "公分", parts = [];
+  const autos = SEAT_AUTO.some(k => seatAv(S.no, m.tgt[k].id) !== undefined);
+  const mine = Object.keys(m.tgt).filter(k => { const f = m.tgt[k]; return String(cur(f) || "").trim() && seatAv(S.no, f.id) === undefined; }).map(k => SEAT_TNAME[k]);
+  if (autos) parts.push(calc.unitErr ? "身體量測的單位還沒勾清楚，自動算的數字先留著、還沒換算" : "自動算的已經照" + un + "算好");
+  if (mine.length) parts.push("你自己填的「" + mine.join("」「") + "」沒有換算，請確認數字");
+  if (parts.length) toast("座椅單位" + (was ? "改成" : "現在是") + un + "：" + parts.join("；"), mine.length > 0 || !!calc.unitErr);
+}
+function seatDecor(c, b) {                             // 卡片畫好之後：幫相關的格子加上說明列與連動
+  const m = S.model && seatMap(S.model); if (!m) return;
+  for (const f of b.items) {
+    const role = m.role.get(f.id); if (!role) continue;
+    if (role.t === "src" || role.t === "tgt") {
+      const inp = c.querySelector('textarea[data-fid="' + f.id + '"]'); if (!inp) continue;
+      if (role.t === "src") {
+        const hint = mk("div", "fhint"); hint.dataset.seatsrc = role.k; inp.after(hint);
+        inp.addEventListener("input", () => seatLive(new Set(SEAT_DEP[role.k])));
+      } else if (role.k === "b") {
+        const row = mk("div", "seatback"); row.dataset.seat = "b"; inp.after(row);
+        inp.addEventListener("input", seatPaint);
+      } else {
+        const hint = mk("div", "fhint"); hint.dataset.seat = role.k; inp.after(hint);
+        inp.addEventListener("input", seatPaint);    // 這時既有的 setVal 已經把 S.no 改成 1（你的）：只要重畫說明
+      }
+    } else {
+      const el = c.querySelector('.chip[data-fid="' + f.id + '"]'); if (!el) continue;
+      el.addEventListener("click", () => {             // 換單位：全部重算；換量法名稱：只重畫說明
+        seatLive(role.t === "unit" ? null : new Set());
+        if (role.t === "unit" && role.seat) seatUnitTell();
+      });
+    }
+  }
+}
+function seatPaint() {                                 // 把草稿現在的樣子畫到相關的格子上（值、「自動算」標籤、說明、建議值）
+  const m = S.model && seatMap(S.model); if (!m) return;
+  const app = $("app"), calc = seatCalc(S.model, S.values, seatRuleNow());
+  const inpOf = f => app.querySelector('textarea[data-fid="' + f.id + '"]');
+  const isAuto = f => { const av = seatAv(S.no, f.id); return av !== undefined && av === String(cur(f) || ""); };
+  const sync = (f, inp) => { const v = String(cur(f) || ""); if (inp.value !== v) { inp.value = v; grow(inp); } inp.classList.toggle("filled", !!v); return v; };
+  for (const k of SEAT_AUTO) {
+    const f = m.tgt[k], inp = inpOf(f), hint = app.querySelector('.fhint[data-seat="' + k + '"]');
+    if (!inp || !hint) continue;
+    const v = sync(f, inp), au = isAuto(f), r = calc[k];
+    const lab = inp.previousElementSibling, tag = lab && lab.querySelector(".tag");
+    if (tag) { tag.textContent = "自動算"; tag.hidden = !au; if (au) lab.hidden = false; }
+    hint.textContent = "";
+    const say = t => hint.appendChild(document.createTextNode(t));
+    const link = (t, act, fn) => { const x = mk("button", "lnk", t); x.type = "button"; x.dataset.act = act; x.onclick = fn; hint.appendChild(x); };
+    if (r.v !== undefined) {
+      if (au && r.v === v) say("自動算：" + r.why + "＝" + r.v);
+      else if (au) { say("這一格是之前自動算的 " + v + "；照現在的算法是 " + r.v + "（" + r.why + "）"); link("改成 " + r.v, "re", () => seatReauto(k)); }
+      else { say("自動算是 " + r.v + "（" + r.why + "）"); link("改回自動算", "re", () => seatReauto(k)); }
+    }
+    else if (au) say("這一格是之前自動算的；" + (r.err || "現在缺「" + r.wait.join("」「") + "」，沒辦法重算"));
+    else if (!S.no[f.id] && !v) say(r.err || "填了「" + r.wait.join("」「") + "」就會自動算");
+    link("改加減值", "rule", seatSheet);
+  }
+  for (const k in m.src) {
+    const f = m.src[k], hint = app.querySelector('.fhint[data-seatsrc="' + k + '"]'); if (!hint) continue;
+    const parts = [];
+    if (String(cur(f) || "").trim()) {
+      for (const tk of SEAT_DEP[k]) {
+        const tf = m.tgt[tk], r = calc[tk], nm = "「" + SEAT_TNAME[tk] + "」", tv = String(cur(tf) || "");
+        if (isAuto(tf)) parts.push(r.v === undefined ? nm + "是之前自動算的 " + tv + "（" + (r.err || "現在缺「" + r.wait.join("」「") + "」，沒辦法重算") + "）"
+          : r.v !== tv ? nm + "是之前自動算的 " + tv + "（照現在的算法是 " + r.v + "，要改請到那一格按）" : nm + "自動算成 " + tv);
+        else if (S.no[tf.id] || tv) parts.push(nm + "你自己填過，不會跟著變");
+        else if (r.err) parts.push(nm + "：" + r.err);
+        else if (r.wait) parts.push(nm + "還要填「" + r.wait.join("」「") + "」才會算");
+      }
+      if ((k === "SC" || k === "AC") && calc.back.length) parts.push("「椅背高」那一格下面有建議值可以點");
+    }
+    hint.textContent = parts.length ? "→ " + parts.join("；") : "";
+  }
+  const bf = m.tgt.b, binp = inpOf(bf), row = app.querySelector('.seatback[data-seat="b"]');
+  if (binp && row) {
+    const now = sync(bf, binp);
+    row.textContent = "";
+    if (!calc.back.length) row.appendChild(mk("span", "", calc.unitErr || "填了「肩胛下角高」或「肩峰高度」，這裡會出現建議值（點了才填）"));
+    else {
+      row.appendChild(mk("span", "", "建議（點了才填）："));
+      calc.back.forEach((c, i) => { const el = mk("div", "chip sug" + (now === c.v ? " on" : ""), c.label + "＝" + c.v); el.dataset.sug = i; el.onclick = () => seatPick(c.v); row.appendChild(el); });
+    }
+  }
+}
+function seatSheet() {                                 // 改加減值（存在手機裡，之後新算的都用新的）
+  const box = $("sheet-in"); box.textContent = "";
+  box.appendChild(mk("h3", "", "座椅尺寸怎麼算（公分）"));
+  const r = seatRuleNow(), inputs = {};
+  const rows = [["w", "座寬＝坐面最寬處 ＋"], ["d", "座深＝臀至膝窩 −"], ["l", "腿靠長度＝膝窩至腳底 ＋"], ["h", "扶手高度＝肩峰高度 − 上臂垂直高 ＋"]];
+  for (const [k, lab] of rows) {
+    const row = mk("div", "seatrow"); row.appendChild(mk("span", "", lab));
+    const inp = mk("input", "fld"); inp.type = "text"; inp.inputMode = "decimal"; inp.value = String(r[k]); inp.dataset.seatrule = k;
+    row.appendChild(inp); inputs[k] = inp; box.appendChild(row);
+  }
+  box.appendChild(mk("div", "fhint", "可以填負的數字（例如 -1）。椅背高不自動填，只給三個建議值讓你點：肩胛下角高−" + SEAT_BACK + " 公分、肩胛下角高、肩峰高度。"));
+  box.appendChild(mk("div", "fhint", "按「儲存」後：這一份報告裡沒有手改過的格子會馬上照新的算。其他報告已經算好的數字不會變，之後新算的才用新的。"));
+  const ok = mk("button", "btn pri wide", "儲存"); ok.id = "seat-ok";
+  const def = mk("button", "btn wide", "恢復預設（＋" + SEAT_DEF.w + "、−" + SEAT_DEF.d + "、＋" + SEAT_DEF.l + "、＋" + SEAT_DEF.h + "）"); def.id = "seat-def";
+  const c = mk("button", "btn wide", "取消");
+  const ses = S.ses;
+  ok.onclick = async () => {
+    if (ok.disabled) return;
+    const o = {};
+    for (const [k, lab] of rows) {
+      const t = inputs[k].value.trim().replace(/[−－﹣–]/g, "-").replace(/[＋]/g, "+").replace(/[０-９．]/g, ch => ch === "．" ? "." : String.fromCharCode(ch.charCodeAt(0) - 0xFEE0));
+      if (!/^[+-]?\d{1,2}(?:\.\d)?$/.test(t) || Math.abs(Number(t)) > 20) { toast("「" + lab.split("＝")[0] + "」請填 -20 到 20 之間的數字（最多一位小數）", true); inputs[k].focus(); return; }
+      o[k] = Number(t);
+    }
+    const rule = seatRuleOk(o); if (!rule) { toast("數字不對，沒有改", true); return; }
+    ok.disabled = def.disabled = c.disabled = true; ok.textContent = "儲存中…";       // 按了儲存就是要改：存的這一小段時間不能再按別的、也不能再改數字
+    for (const k in inputs) inputs[k].disabled = true;
+    let saved = true; try { await DB.put("kv", "seatRule", rule); } catch (e) { saved = false; }
+    if (ok.isConnected) closeSheet();                // 這個視窗還開著才關（已經被別的視窗換掉就不動它）
+    if (saved) { seatRuleLost = false; const lost = $("seat-lost"); if (lost) lost.remove(); }   // 重新存成功了：「讀不到」的說明可以收掉
+    if (S.ses !== ses || !S.model) return;
+    S.seatRule = rule; seatLive(null);
+    toast(saved ? "已更新，這一份沒手改過的格子已經照新的算" : "這一次先照新的算；但沒存進手機，下次開啟會回到原本的加減值", !saved);
+  };
+  def.onclick = () => { for (const k in inputs) inputs[k].value = String(SEAT_DEF[k]); };
+  c.onclick = closeSheet;
+  box.appendChild(ok); box.appendChild(def); box.appendChild(c);
+  $("sheet").hidden = false;
+}
+
 /* ── 報告：加入、開啟、匯出 ─────────────────────────────── */
 $("btn-add-rep").onclick = async () => {
   const idx = tplSorted((await tplIndex()).filter(t => t.kind === "docx"));
@@ -4266,15 +4620,17 @@ function pfFree() { PF.gen++; for (const u of PF.urls) URL.revokeObjectURL(u); P
 async function openProof() {
   const c = C; if (!c) return;
   if (PF.busy) return toast("照片處理中，請稍候");
-  PF.cid = c.id; pfSay("");
+  const g = ++PF.gen;                             // 每進來一次領一個代號：連點兩次時，前一次讀完設定就作廢（v13）
   let per = 2; try { per = await kvGet("pfPer", 2); } catch (e) {}
-  if (C !== c || PF.busy) return;
+  if (PF.gen !== g || C !== c || PF.busy) return;
+  PF.cid = c.id; pfSay("");
   PF.per = per === 1 ? 1 : 2;
   chipSet($("pf-per"), [[2, "一頁 2 張並排（橫的 A4）"], [1, "一頁 1 張（整頁）"]], () => PF.per, v => { PF.per = v; DB.put("kv", "pfPer", v).catch(() => {}); });
   $("pf-list").textContent = "";
   show("v-proof"); pfLock(true);                  // 清單畫好之前先不給按（舊清單的按鈕會按到現在這個個案的照片）
-  await pfRender();
-  if (C === c && !PF.busy) pfLock(false);
+  const p = pfRender(), rg = PF.gen;              // rg＝這一次重畫領到的代號；之後又有人要重畫（代號變了），解鎖就交給後面那一次
+  await p;
+  if (PF.gen === rg && C === c && !PF.busy) pfLock(false);
 }
 async function pfRender() {                        // 清單重畫：全部讀完才換上去；中途又有人要重畫（代號變了）就作廢這一次
   const c = C; if (!c || c.id !== PF.cid) return;
@@ -4313,7 +4669,13 @@ async function pfRender() {                        // 清單重畫：全部讀�
     PF.urls = urls;
     const list = $("pf-list"); list.textContent = ""; list.appendChild(frag);
     $("pf-all").disabled = PF.busy || !pfCount(c);
-  } catch (e) { drop(); pfSay("清單讀不出來：" + ((e && e.message) || e), true); }
+  } catch (e) {                                    // 讀不出來：舊清單不能留著——上面的按鈕記的是舊的順序，資料可能已經變了（剛刪過一張的話會指到別張）（v13）
+    drop(); if (stale()) return;                   // 這一次已經過期（後面有更新的一次在畫）：畫面交給它，晚到的錯誤不顯示
+    for (const u of PF.urls) URL.revokeObjectURL(u); PF.urls = [];
+    $("pf-list").textContent = "";
+    pfSay("清單暫時讀不出來（不是照片不見了），請按左上角返回後再進來一次：" + ((e && e.message) || e), true);
+    return true;                                   // 告訴呼叫的人：清單清掉了
+  }
 }
 async function pfWork(fn, redraw) {                // 做事的時候清單先不給按（存到一半又按別的，個案資料和照片會對不上）；重畫也算在裡面
   const c = C; if (PF.busy || !c) return;
@@ -4321,7 +4683,10 @@ async function pfWork(fn, redraw) {                // 做事的時候清單先�
   try {
     let failed = "";
     try { await fn(c); } catch (e) { failed = (e && e.message) || String(e); pfSay(failed, true); }
-    if (redraw !== false && C === c && !$("v-proof").hidden) { await pfRender(); if (failed) pfSay(failed, true); }   // 出錯也重畫（畫面要跟存好的一致）；錯誤訊息留著
+    if (redraw !== false && C === c && !$("v-proof").hidden) {                 // 出錯也重畫（畫面要跟存好的一致）；錯誤訊息留著
+      const lost = await pfRender();               // true＝清單讀不出來、已經清掉：連「請返回再進來」一起講，不能被前面的錯誤蓋掉（v13）
+      if (failed) pfSay(failed + (lost === true ? "　清單也暫時讀不出來（不是照片不見了），請按左上角返回後再進來一次。" : ""), true);
+    }
   } catch (e) {}
   finally { PF.busy = false; pfLock(false); }
 }
