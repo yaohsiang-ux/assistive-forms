@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-YgWm95XkWfKQYcuXo0jngyl9rVnOol/9Au8psLFvZ98=' 'sha256-2UfbbljFAR3bVqk4stsEBo7sKXeSiX18XMcgeIcj0lU='; style-src 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; manifest-src 'self'; connect-src 'self' https://*.ts.net:*; worker-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Z2xF6e66/N4qYg9F1b8hm4yT8aq2miYLxrvSU60Zaxs=' 'sha256-c4n+39w5QOQmV5flu7Sy9KfLdkr9iYTO1rTV0VcWAUE='; style-src 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; manifest-src 'self'; connect-src 'self' https://*.ts.net:*; worker-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <title>輔具報告填寫器</title>
 <link rel="manifest" href="manifest.webmanifest">
@@ -54,6 +54,12 @@ button,input,select,textarea{font:inherit;color:inherit}
 .box .t{font-weight:600;word-break:break-word}
 .box .s{font-size:12.5px;color:var(--muted);margin-top:2px;word-break:break-word}
 .rowbtns{display:flex;flex-wrap:wrap;gap:7px;margin-top:9px}
+.caserow{display:flex;align-items:center;gap:10px}
+.caserow .cmain{flex:1;min-width:0}
+.caserow .btn{flex:none}
+#fin-toggle{color:var(--muted)}
+#fin-list .box .t{color:var(--muted)}
+.tip{font-size:12.5px;color:var(--muted);line-height:1.6;margin:2px 2px 10px}
 .note{font-size:13.5px;border-radius:11px;padding:10px 12px;margin:10px 0;background:var(--cream);line-height:1.65}
 .note.bad{background:color-mix(in srgb,var(--bad) 12%,var(--bg));color:var(--bad);font-weight:600}
 .note.warn{background:color-mix(in srgb,var(--gold) 18%,var(--bg))}
@@ -198,6 +204,10 @@ footer .st{flex:1;font-size:12px;color:var(--muted);line-height:1.35;min-width:0
     <h2>個案</h2>
     <div id="case-list"></div>
     <button class="btn pri wide" id="btn-new-case">＋ 新個案</button>
+    <div id="fin-box" hidden>
+      <button class="btn wide" id="fin-toggle"></button>
+      <div id="fin-list" hidden></div>
+    </div>
     <div class="note" id="pend-box" hidden></div>
     <h2>工具</h2>
     <button class="btn wide" id="btn-tpl">模板庫</button>
@@ -216,6 +226,7 @@ footer .st{flex:1;font-size:12px;color:var(--muted);line-height:1.35;min-width:0
 <div class="view" id="v-case" hidden>
   <div class="top"><button class="back" data-go="home">‹ 首頁</button><div class="title" id="case-title"></div></div>
   <div class="box" id="case-sum"></div>
+  <div class="sub" id="case-fin" hidden></div>
   <button class="btn sm" id="btn-edit-basic">改基本資料</button>
   <h2>報告</h2>
   <div id="rep-list"></div>
@@ -227,6 +238,8 @@ footer .st{flex:1;font-size:12px;color:var(--muted);line-height:1.35;min-width:0
   <button class="btn wide" id="btn-proof">證明文件（拍照轉 PDF）</button>
   <div class="sub" id="proof-stat" hidden></div>
   <button class="btn pri wide" id="btn-share-all">整案分享（Word＋PDF）</button>
+  <button class="btn wide" id="btn-case-done"></button>
+  <div class="tip">確認這位個案已經完成系統上傳之後，可以按上面這顆，自己把他標成完成。標了只是從首頁的清單收起來，不會動到手機裡原有的資料；到首頁的「已完成」那一區可以展開來看，也可以移回來。</div>
   <h2>清理</h2>
   <button class="btn danger wide" id="btn-del-case">刪除這個個案在手機裡的資料</button>
 </div>
@@ -374,7 +387,7 @@ footer .st{flex:1;font-size:12px;color:var(--muted);line-height:1.35;min-width:0
          每次匯出都從原檔重新建一份再寫，不沿用上一次改過的內容。
          有附照片時，另外只「新增」照片檔並在關聯表、類型表各加一行，原有的檔案一個位元組都不動。
    ══════════════════════════════════════════════════════════ */
-const VERSION = "v15";
+const VERSION = "v17";
 const NS_W   = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const NS_W14 = "http://schemas.microsoft.com/office/word/2010/wordml";
 const NS_MC  = "http://schemas.openxmlformats.org/markup-compatibility/2006";
@@ -2948,6 +2961,15 @@ const DB = {
   get: (s, k) => DB.tx(s, "readonly", o => o.get(k)),
   put: (s, k, v) => DB.tx(s, "readwrite", o => o.put(v, k)),
   del: (s, k) => DB.tx(s, "readwrite", o => o.delete(k)),
+  // 同一筆交易裡「讀出最新的那一筆 → 改 → 寫回」，中間不會被別的寫入插隊；那一筆已經不在（被刪掉了）就不寫，回傳 null。fn 要當場改完（不能等）
+  update: (s, k, fn) => new Promise((res, rej) => {
+    let out = null;
+    const t = DB.db.transaction(s, "readwrite"), o = t.objectStore(s);
+    t.oncomplete = () => res(out);
+    t.onerror = t.onabort = () => rej(t.error || new Error("沒存成功"));
+    const g = o.get(k);
+    g.onsuccess = () => { const v = g.result; if (v === undefined) return; try { fn(v); } catch (e) { t.abort(); return; } o.put(v, k); out = v; };
+  }),
   keys: s => DB.tx(s, "readonly", o => o.getAllKeys()),
   all: s => DB.tx(s, "readonly", o => o.getAll()),
   delPrefix: (s, prefix) => DB.tx(s, "readwrite", o => o.delete(IDBKeyRange.bound(prefix, prefix + "\uffff"))),   // 一筆交易清掉整個前綴
@@ -3087,6 +3109,7 @@ function render() {
   app.querySelectorAll(".card.delctl").forEach(x => x._paint && x._paint());   // 卡片都放上去之後，才標得出「整張刪掉」的那幾題
   app.querySelectorAll(".card.unictl, .card.viauni").forEach(x => x._tell && x._tell());   // 使用理由：會寫在哪一列的提示、逐列格子要不要顯示
   seatPaint();                                    // 座椅尺寸的說明、建議值（v14）
+  cushPaint(false);                               // 座墊提醒的說明列（v17）
   refreshCount(); growAll();
 }
 function delCard(b) {
@@ -3284,6 +3307,7 @@ function card(b) {
     const rm = mk("button", "btn sm", "移除這一列"); rm.type = "button"; rm.dataset.xrm = b.xrow; rm.onclick = () => xrowRemove(b);
     bar.appendChild(rm); c.appendChild(bar);
   }
+  cushDecor(c, b);                                 // 「其他建議」與「建議使用輪椅座墊」：座墊提醒（v17）
   seatDecor(c, b);                                 // 身體量測、座椅尺寸的格子：加說明列與連動（v14）
   return c;
 }
@@ -3869,7 +3893,43 @@ $("tpl-clear").onclick = async () => {
 const LEVELS = ["輕度", "中度", "重度", "極重度"];
 const CATS = ["第一類", "第二類", "第三類", "第四類", "第五類", "第六類", "第七類", "第八類"];
 let C = null;                                 // 目前開著的個案
-async function saveCase() { C.upd = Date.now(); await DB.put("cases", C.id, C); }
+/* 整筆存檔（v16 改寫）。記憶體裡的 C 仍然是「打開中的個案」的內容來源，但有三件事以手機裡那一筆為準，在同一筆交易裡核對：
+   · 「已完成」（done）：存檔不去動它。它只由 caseDoneSet 改；所以不管存檔跟按「完成」誰先誰後、C 是不是舊的，都不會互相蓋掉
+   · 已經移除的報告（caseGone 記著這次開啟期間移除過的「個案｜報告」）：不會被舊的 C 又寫回去
+   · 已經存過的個案（caseKnown）現在在手機裡找不到＝被刪掉了：不寫（不會把刪掉的個案寫回來）。還沒存過的新個案才會新增
+   存進去的是呼叫當下的內容：一進來就複製一份獨立的（caseSnap），之後記憶體裡再怎麼改都不影響這一次存的。
+   記憶體裡的 C：「更新」時間（upd）跟以前一樣一進來就先改；done 與報告清單要等交易成功之後才對齊。
+   caseKnown 的前提：既有個案在記憶體裡一直是 openCase 讀出來的那一個物件、id 不會換（現在所有流程都是直接改 C 再呼叫 saveCase，沒有哪裡另外複製一份來存） */
+const caseKnown = new WeakSet(), caseGone = new Set();
+function caseCopy(v) {                                  // 個案資料的深複製（瀏覽器沒有 structuredClone 時用；個案資料裡只有一般的物件、陣列、字串、數字、布林，以及可能的日期與位元組）
+  if (v === null || typeof v !== "object") return v;
+  if (v instanceof Date) return new Date(v.getTime());
+  if (v instanceof ArrayBuffer) return v.slice(0);
+  if (ArrayBuffer.isView(v)) return v instanceof DataView ? new DataView(v.buffer.slice(v.byteOffset, v.byteOffset + v.byteLength)) : new v.constructor(v);
+  if (typeof Blob !== "undefined" && v instanceof Blob) return v;       // 內容不會變，直接沿用
+  if (Array.isArray(v)) return v.map(caseCopy);
+  const o = {}; for (const k of Object.keys(v)) o[k] = caseCopy(v[k]); return o;
+}
+const caseSnap = c => typeof structuredClone === "function" ? structuredClone(c) : caseCopy(c);
+async function saveCase() {
+  const c = C; c.upd = Date.now();
+  const snap = caseSnap(c);
+  let wrote = false;
+  await DB.tx("cases", "readwrite", o => {
+    const g = o.get(c.id);
+    g.onsuccess = () => {
+      const cur = g.result;
+      if (cur === undefined && caseKnown.has(c)) return;
+      if (cur && cur.done !== undefined) snap.done = cur.done; else delete snap.done;
+      snap.reports = (snap.reports || []).filter(r => !caseGone.has(c.id + "|" + r.rid));
+      o.put(snap, c.id); wrote = true;
+    };
+  });
+  if (!wrote) return;
+  caseKnown.add(c);
+  if (snap.done !== undefined) c.done = snap.done; else delete c.done;      // 記憶體裡的也對齊（畫面顯示用）
+  if (c.reports && c.reports.some(r => caseGone.has(c.id + "|" + r.rid))) c.reports = c.reports.filter(r => !caseGone.has(c.id + "|" + r.rid));
+}
 function birthText(b) { return b.by && b.bm && b.bd ? "民國" + (+b.by) + "/" + pad2(+b.bm) + "/" + pad2(+b.bd) : ""; }
 
 async function goHome() {
@@ -3882,20 +3942,89 @@ async function goHome() {
   const idx = await tplIndex(); $("notpl").hidden = idx.some(x => x.kind === "docx");
   $("btn-tpl").textContent = "模板庫（" + idx.length + " 份）";
   const cfg = await kvGet("pdf"); $("btn-set").textContent = "PDF 連線設定（" + (cfg ? "已設定" : "尚未設定") + "）";
-  const list = $("case-list"); list.textContent = "";
-  const cases = (await DB.all("cases")).sort((a, b) => b.upd - a.upd);
-  if (my !== NAV) return;
-  if (!cases.length) list.appendChild(mk("div", "sub", "還沒有個案。"));
-  for (const c of cases) {
-    const b = mk("div", "box tap");
-    b.appendChild(mk("div", "t", c.basic.name || "（未填姓名）"));
-    const old = Date.now() - c.upd > 30 * 864e5;
-    const s = mk("div", "s", "評估日 " + (c.evalDate || "—") + "｜" + c.reports.length + " 份報告｜" + hm(c.upd) + " 更新");
-    if (old) s.appendChild(mk("span", "tag", "超過 30 天，建議清理"));
-    b.appendChild(s); b.onclick = () => openCase(c.id); list.appendChild(b);
-  }
+  await homeCases();
   await paintPending();
 }
+/* ── 已完成的個案：從首頁的清單收起（v16） ─────────────────
+   負責人 12/1：已經完成系統上傳的個案，首頁先不用看到。自己按「完成」才收，程式不會自己判斷有沒有上傳。
+   · 記在個案資料的 done（按下去的時間）；沒有這一欄＝還在清單上。舊版（v15 以前）不認得這一欄，會照常全部列出來，資料不受影響
+   · 收起只是不排在上面的清單：個案的資料、報告、Word、PDF 都還在手機裡；展開首頁的「已完成」那一區可以點進去，也可以移回來
+   · 按「完成／移回」不改「更新」時間（那是用來提醒超過 30 天該清理的），所以移回來會排回原本的位置
+   · 「已完成」以手機裡那一筆為準：只有 caseDoneSet 會改它，而且是在同一筆資料庫交易裡只改這一欄（DB.update）；
+     個案已經被刪掉就不寫。整筆存檔（saveCase）不動這一欄。記憶體裡的 C.done 只是給畫面看的，寫成功才跟著改 */
+let homeSeq = 0, finOpen = false;                      // finOpen：首頁「已完成」那一區現在有沒有展開（只記到這個頁面重新載入為止）
+const doneBusy = new Set();                            // 正在改「完成／移回」的個案；首頁與個案頁共用，同一位不會同時改兩次
+function caseRow(c) {
+  const b = mk("div", "box tap caserow"), main = mk("div", "cmain");
+  main.appendChild(mk("div", "t", c.basic.name || "（未填姓名）"));
+  const old = Date.now() - c.upd > 30 * 864e5;
+  const s = mk("div", "s", "評估日 " + (c.evalDate || "—") + "｜" + c.reports.length + " 份報告｜" + hm(c.upd) + " 更新");
+  if (old) s.appendChild(mk("span", "tag", "超過 30 天，建議清理"));
+  main.appendChild(s); if (c.done) main.appendChild(mk("div", "s", hm(c.done) + " 按了完成"));
+  b.appendChild(main);
+  const x = mk("button", "btn sm", c.done ? "移回" : "完成"); x.disabled = doneBusy.has(c.id);
+  x.onclick = async e => {
+    e.stopPropagation();                                  // 按這顆不會順便點進個案
+    if (doneBusy.has(c.id)) return;
+    x.disabled = true;
+    let rec = false;
+    try { rec = await caseDoneSet(c.id, !c.done); } catch (err) { toast("沒有改成：" + (err && err.message || err), true); }
+    if (rec && b.isConnected) b.replaceWith(caseRow(rec));  // 這一列先換成手機裡現在的樣子（字、時間、按鈕的方向）：就算下面清單沒重畫成，看到的也是對的
+    try { if (!$("v-home").hidden) await homeCases(); }    // 只重畫清單：不換頁、不捲回最上面
+    catch (err) { toast((rec ? "狀態已經改好了，但" : "") + "清單沒有重新整理成功；點進任一位個案再回首頁就會更新", true); }
+    if (x.isConnected) x.disabled = doneBusy.has(c.id);    // 沒改成、這一列還在：恢復可按
+  };
+  b.appendChild(x); b.onclick = () => openCase(c.id);
+  return b;
+}
+async function homeCases() {                           // 畫首頁的個案清單（上面的清單＋「已完成」那一區）。有畫回傳 true；這一次作廢回傳 false
+  const seq = ++homeSeq, nav = NAV;                      // 一進來就拿號碼：後面又有人要重畫的話，以最後那一次為準
+  const cases = (await DB.all("cases")).sort((a, b) => b.upd - a.upd);
+  if (seq !== homeSeq || nav !== NAV || $("v-home").hidden) return false;      // 後面又重畫了一次、換過頁（就算又回到首頁）、或不在首頁：這一次不畫
+  const list = $("case-list"), fin = $("fin-list"); list.textContent = ""; fin.textContent = "";      // 清空與加列在同一段做完，不會同一位畫出兩列
+  const act = cases.filter(c => !c.done), done = cases.filter(c => c.done).sort((a, b) => b.done - a.done);
+  if (!cases.length) list.appendChild(mk("div", "sub", "還沒有個案。"));
+  else if (!act.length) list.appendChild(mk("div", "sub", "個案都收到下面的「已完成」了。"));
+  act.forEach(c => list.appendChild(caseRow(c)));
+  if (done.length) fin.appendChild(mk("div", "tip", "這幾位是你自己按「完成」收起來的。資料都還在手機裡，點進去照常可以看、可以改；按「移回」就回到上面的清單。"));
+  done.forEach(c => fin.appendChild(caseRow(c)));
+  $("fin-box").hidden = !done.length; finPaint();
+  return true;
+}
+async function caseDoneSet(id, on) {                   // 回傳寫進手機的那一筆＝改成了；false＝同一位正在改，這一次不做；寫不進去或找不到會丟錯誤
+  if (doneBusy.has(id)) return false;
+  doneBusy.add(id);
+  const at = Date.now(), put = x => { if (on) x.done = at; else delete x.done; };
+  try {
+    const c = await DB.update("cases", id, put);
+    if (!c) throw new Error("找不到這個個案（可能已經刪掉了）");
+    if (C && C.id === id) put(C);                        // 畫面上正開著這一位：顯示用的也跟著改（真正算數的是手機裡那一筆）
+    toast(on ? "已收到首頁的「已完成」（可以展開、也可以移回）" : "已移回首頁的清單");
+    return c;
+  } finally {
+    doneBusy.delete(id);
+    if (C && C.id === id && !$("v-case").hidden) caseDonePaint();      // 個案頁正開著這一位：把按鈕與說明畫成現在的狀態
+  }
+}
+function finPaint() {
+  const n = $("fin-list").querySelectorAll(".box").length;
+  $("fin-toggle").textContent = "已完成 " + n + " 位（" + (finOpen ? "點一下收起" : "點一下展開") + "）";
+  $("fin-list").hidden = !finOpen;
+}
+$("fin-toggle").onclick = () => { finOpen = !finOpen; finPaint(); };
+function caseDonePaint() {                             // 個案頁：現在是不是「已完成」
+  if (!C) return;
+  const st = $("case-fin"), btn = $("btn-case-done"); st.hidden = !C.done;
+  st.textContent = C.done ? "已完成（" + hm(C.done) + " 你按的）：在首頁要展開「已完成」那一區才看得到。" : "";
+  btn.textContent = C.done ? "移回首頁的清單（取消「已完成」）" : "這個個案完成了：從首頁的清單收起";
+  btn.disabled = doneBusy.has(C.id);
+}
+$("btn-case-done").onclick = async () => {
+  const id = C.id; if (doneBusy.has(id)) return;
+  const p = caseDoneSet(id, !C.done); caseDonePaint();   // 先把按鈕鎖住，改完（成功或失敗）caseDoneSet 會再畫一次
+  try { await p; } catch (err) { toast("沒有改成：" + (err && err.message || err), true); }
+};
+
 $("btn-new-case").onclick = async () => {
   C = { id: "c" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), at: Date.now(), upd: Date.now(),
         basic: {}, evalDate: today(), evaluator: await kvGet("evaluator", ""), reports: [] };
@@ -3905,12 +4034,13 @@ async function openCase(id) {
   const my = ++NAV, c = await DB.get("cases", id);
   if (my !== NAV) return;
   if (!c) { toast("找不到這個個案", true); return goHome(); }
-  C = c; S.model = null; S.dirty = false;
+  C = c; caseKnown.add(c); S.model = null; S.dirty = false;      // 從手機裡讀出來的：記成「已經存過」
   $("case-title").textContent = C.basic.name || "（未填姓名）";
   const b = C.basic, sum = $("case-sum"); sum.textContent = "";
   sum.appendChild(mk("div", "t", (b.name || "（未填姓名）") + (b.idno ? "\u3000" + b.idno : "")));
   sum.appendChild(mk("div", "s", [birthText(b), b.cname && "聯絡人 " + b.cname + (b.rel ? "（" + b.rel + "）" : ""), b.phone].filter(Boolean).join("｜") || "基本資料還沒填"));
   sum.appendChild(mk("div", "s", "評估日期 " + (C.evalDate || "—") + "｜評估人員 " + (C.evaluator || "—")));
+  caseDonePaint();
   const list = $("rep-list"); list.textContent = "";
   if (!C.reports.length) list.appendChild(mk("div", "sub", "還沒有報告，按下面的「加一份報告」。"));
   const idx = await tplIndex(), rows = [];
@@ -3961,8 +4091,9 @@ async function repRow(c, r, idx) {
   if (fresh) add("分享 PDF", "", () => offerShare([{ name: pdf.name, bytes: pdf.bytes, type: "application/pdf" }]));
   add("移除", "danger", async () => {
     if (!confirm("移除這份報告？（這份填的內容、Word、PDF 都會從手機刪掉）")) return;
-    const cc = await DB.get("cases", cid); if (!cc) return;
-    cc.reports = cc.reports.filter(x => x.rid !== r.rid); cc.upd = Date.now(); await DB.put("cases", cid, cc);
+    const cc = await DB.update("cases", cid, x => { x.reports = x.reports.filter(y => y.rid !== r.rid); x.upd = Date.now(); }); if (!cc) return;
+    caseGone.add(cid + "|" + r.rid);                      // 移除成功：記下來，之後任何整筆存檔都不會把這一份又寫回去
+    if (C && C.id === cid) { C.reports = C.reports.filter(y => y.rid !== r.rid); C.upd = cc.upd; }      // 記憶體裡正開著同一位：只把這一份拿掉（別的不動）
     await DB.del("drafts", key); await DB.delPrefix("files", key + "|"); if (still()) openCase(cid);
   });
   b.appendChild(row);
@@ -4801,6 +4932,93 @@ function seatSheet() {                                 // 改加減值（存在�
   c.onclick = closeSheet;
   box.appendChild(ok); box.appendChild(def); box.appendChild(c);
   $("sheet").hidden = false;
+}
+
+/* ── 輪椅座墊的提醒（v17） ────────────────────────────────
+   負責人 12/1：輪椅報告書的「其他建議」，若有要使用輪椅座墊，要加上一段固定的話（提醒上面的輪椅尺寸是沒墊座墊時的尺寸）。
+   · 只看文件結構：要有 v14 那一組「座椅尺寸」（那段話說的「上述輪椅尺寸」），而且剛好一格「其他建議：」
+   · 有「□建議使用輪椅座墊…」那個方框、而且剛好一個（編號 01）：你勾它的那一下，把那段話接在「其他建議」的最後面
+     （原本的字不動；裡面已經有那段話就不重複加）；你取消勾的那一下，把那段話拿掉——只拿「一字不差」的那一段，你改過字的不動；
+     那段話自己佔一行時連同換行一起拿，同一行前後還有你打的字時只拿那段話
+   · 沒有那個方框（編號 02）：「其他建議」下面給一顆「＋座墊提醒」，點了才加；加了之後可以點「拿掉」
+   · 只在「你按下去的那一下」動手：打開報告、匯出、整案分享都不會自己加或拿掉。已經勾了卻沒有那段話（例如舊草稿、或你自己刪掉）時，
+     下面那一行會講，並給一顆「加上」
+   · 沒有另外記任何東西：有沒有加，就看「其他建議」裡有沒有那一段字。所以退回舊版也只是一般的文字，不會有問題 */
+const CUSH_TXT = "上述輪椅尺寸僅為單純使用輪椅之尺寸，若有搭配輪椅座墊使用，需調整扶手高度及腿靠長度，調整原則為大腿平貼座面、腳掌平踩踏板、扶手高度為坐姿下手肘位置平貼扶手上緣。";
+const CUSH_NOTE = /^其他建議\s*[：:]$/, CUSH_CB = /^建議使用輪椅座墊/;
+const cushCache = new WeakMap();
+function cushMap(model) {                              // 回傳 { note: 「其他建議」那一格, cb: 「建議使用輪椅座墊」那個方框或 null }；條件不符回傳 null
+  if (cushCache.has(model)) return cushCache.get(model);
+  let m = null;
+  if (seatMap(model)) {
+    const notes = [], cbs = [];
+    for (const b of model.blocks) {
+      if (b.delCtl || b.addCtl) continue;
+      for (const f of b.items || []) {
+        if (f.type === "txt" && f.kind === "text" && CUSH_NOTE.test(ci(String(f.ctx || "")).trim())) notes.push(f);
+        else if (f.type === "cb" && CUSH_CB.test(ci(String(f.label || "")).trim())) cbs.push(f);
+      }
+    }
+    if (notes.length === 1 && cbs.length <= 1) m = { note: notes[0], cb: cbs[0] || null };      // 「其他建議」不只一格、或那個方框不只一個：分不出是哪一個，就不做
+  }
+  cushCache.set(model, m); return m;
+}
+function cushAdd(t) {                                  // 接在最後面，另起一行；已經有了就原樣回傳
+  t = String(t == null ? "" : t); if (t.includes(CUSH_TXT)) return t;
+  const head = t.replace(/\s+$/, "");
+  return (head ? head + "\n" : "") + CUSH_TXT;
+}
+function cushDel(t) {                                  // 拿掉一字不差的那一段；找不到就原樣回傳
+  t = String(t == null ? "" : t); const i = t.indexOf(CUSH_TXT); if (i < 0) return t;
+  let a = t.slice(0, i), b = t.slice(i + CUSH_TXT.length);
+  const alone = (!a || a.endsWith("\n")) && (!b || b.startsWith("\n"));      // 那段話自己佔一行，才連同一個換行一起拿掉
+  if (alone) { if (a.endsWith("\n")) a = a.slice(0, -1); else if (b.startsWith("\n")) b = b.slice(1); }      // 同一行前後還有你打的字（例如前面加了「1.」）：只拿那段話，不動換行，免得上下兩行黏在一起
+  return a + b;
+}
+function cushSet(on) {                                 // 加上（on）或拿掉那段話；有變才存。回傳有沒有變
+  const m = S.model && cushMap(S.model); if (!m) return false;
+  const old = String(cur(m.note) || ""), neu = on ? cushAdd(old) : cushDel(old);
+  if (neu === old) { cushPaint(false); return false; }
+  setVal(m.note, neu); cushPaint(true);
+  return true;
+}
+function cushPaint(sync) {                             // 畫「其他建議」下面那一行說明；sync＝把那一格畫面上的字也換成草稿現在的
+  const m = S.model && cushMap(S.model); if (!m) return;
+  const app = $("app"), inp = app.querySelector('textarea[data-fid="' + m.note.id + '"]'), hint = app.querySelector(".fhint[data-cush]");
+  if (!inp || !hint) return;
+  const v = String(cur(m.note) || "");
+  if (sync && inp.value !== v) { inp.value = v; grow(inp); inp.classList.toggle("filled", !!v); }
+  const has = v.includes(CUSH_TXT), on = m.cb ? !!cur(m.cb) : false;
+  hint.textContent = "";
+  const say = t => hint.appendChild(document.createTextNode(t));
+  const lnk = (t, yes) => { const x = mk("button", "lnk", t); x.type = "button"; x.onclick = () => { if (cushSet(yes)) toast(yes ? "已在「其他建議」加上座墊提醒" : "已把「其他建議」裡的座墊提醒拿掉"); }; hint.appendChild(x); };
+  if (m.cb) {
+    if (has && on) say("已加上座墊提醒（取消勾會自動拿掉；改過字的會留著）");
+    else if (has) { say("這裡有座墊提醒，但上面沒有勾「建議使用輪椅座墊」"); lnk("拿掉", false); }
+    else if (on) { say("上面勾了「建議使用輪椅座墊」，這裡沒有那段固定的座墊提醒（改過字的不算）"); lnk("加上", true); }
+    else say("勾上面的「建議使用輪椅座墊」，會自動在這裡加上座墊提醒");
+  } else if (has) { say("已加上座墊提醒"); lnk("拿掉", false); }
+  else { say("有要搭配輪椅座墊的話："); lnk("＋座墊提醒", true); }
+}
+function cushDecor(c, b) {                             // 卡片畫好之後：「其他建議」下面加說明列；「建議使用輪椅座墊」那個方框掛上連動
+  const m = S.model && cushMap(S.model); if (!m) return;
+  for (const f of b.items) {
+    if (f.id === m.note.id) {
+      const inp = c.querySelector('textarea[data-fid="' + f.id + '"]'); if (!inp) continue;
+      const hint = mk("div", "fhint"); hint.dataset.cush = "1"; inp.after(hint);
+      inp.addEventListener("input", () => cushPaint(false));      // 你自己打字：只更新下面那一行說明
+    } else if (m.cb && f.id === m.cb.id) {
+      const el = c.querySelector('.chip[data-fid="' + f.id + '"]'); if (!el) continue;
+      let was = !!cur(m.cb);                                       // 畫這張卡片當下有沒有勾
+      // 維護時注意：這裡靠「方框自己的點擊處理（el.onclick，當場存好新的勾選）先跑、這一段後跑」；
+      // 方框的處理如果改成掛在外層、或變成不是當場存，這裡會讀到舊值。說明列則靠 render() 最後的 cushPaint 畫
+      el.addEventListener("click", () => {
+        const on = !!cur(m.cb); if (on === was) return;            // 勾選真的變了才動（點了卻沒變就什麼都不做）
+        was = on;
+        if (cushSet(on)) toast(on ? "已在「其他建議」加上座墊提醒" : "已把「其他建議」裡的座墊提醒拿掉");
+      });
+    }
+  }
 }
 
 /* ── 報告：加入、開啟、匯出 ─────────────────────────────── */
