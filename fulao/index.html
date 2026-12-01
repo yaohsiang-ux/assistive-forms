@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-yzw7hFukMaKVcLj9pjw2mp31DlhRCt0OlYY8V6ok9dg='; style-src 'unsafe-inline'; img-src 'self' data: blob:; manifest-src 'self'; connect-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-6aJwSN3FLYS2KnZH8bPRx2ObgxRhsPAYVIkpgOXu1kA='; style-src 'unsafe-inline'; img-src 'self' data: blob:; manifest-src 'self'; connect-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <title>扶老圖片工具</title>
 <link rel="manifest" href="manifest.webmanifest">
@@ -132,7 +132,7 @@ textarea{display:block;width:100%;border:1px solid var(--line);border-radius:10p
              平面圖（房間方框、牆、門弧、馬桶／洗手台／浴缸等符號），匯出成圖片從手機分享出去。
    資料：只存在這支手機（IndexedDB），不上傳到任何地方；沒有連網功能。
    ══════════════════════════════════════════════════════════ */
-const VERSION = "v5";
+const VERSION = "v6";
 const $ = id => document.getElementById(id);
 const mk = (tag, cls, txt) => { const e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; };
 let toastT = null;
@@ -235,7 +235,7 @@ const canvasBlob = (cv, type, q) => new Promise((res, rej) => cv.toBlob(b => b ?
    照片頁：一張 1920×1080 的白底頁，放一到兩張照片，上面畫標註
    標註（座標都是這張 1920×1080 頁面上的位置）：
      rail  紅色粗線＝扶手        {t, x1, y1, x2, y2}
-     dim   黃色雙箭頭＝尺寸      {t, x1, y1, x2, y2, s:標籤文字}
+     dim   黃色雙箭頭＝尺寸      {t, x1, y1, x2, y2, s:標籤文字（v6 起預設空白＝只有標誌線）}
      arrow 黑色箭頭              {t, x1, y1, x2, y2}
      note  黃底黑字說明框        {t, x, y, s}
    ══════════════════════════════════════════════════════════ */
@@ -666,7 +666,7 @@ function edDraw() {
 function edHint() {
   const p = ED.page, t = ED.tool, s = ED.sel; let h = "";
   if (p.type === "photo") h = s != null ? "已選取：拖端點可調整、拖中間可移動；按「改字」或「刪除選取」" :
-    t === "rail" ? "扶手：在照片上拖一條紅線（L 型就接著再拖一段）" : t === "dim" ? "尺寸：拖出一條黃色雙箭頭，放開後可以填數字" : t === "arrow" ? "箭頭：從尾巴拖到要指的地方" : "說明：點一下要放的位置，再打字";
+    t === "rail" ? "扶手：在照片上拖一條紅線（L 型就接著再拖一段）" : t === "dim" ? "尺寸：拖出一條黃色雙箭頭（只有標誌線，不附文字）" : t === "arrow" ? "箭頭：從尾巴拖到要指的地方" : "說明：點一下要放的位置，再打字";
   else h = s ? (s.kind === "door" ? "已選取門：再點一下換開門方向" : s.kind === "item" ? "已選取設備：拖動可移動，再點一下轉向" : "已選取：可以按「刪除選取」") :
     t === "room" ? "房間：從一個角拖到對角，畫出一個方框（點一下牆可以選取）" : t === "wall" ? "牆：沿著格線拖一條線，隔間用（點一下牆可以選取）" : t === "door" ? "門：在牆上點一下" : t === "item" ? "設備：點一下要放的位置（" + ITEMS[ED.item].n + "）" : "文字：點一下要放的位置";
   $("ed-hint").textContent = h + (ED.zoom > 1 ? "｜兩根手指一起拖＝移動畫面" : "");
@@ -684,7 +684,7 @@ function edTools() {
   const pick = t => () => { ED.tool = t; ED.sel = null; edTools(); edDraw(); };
   if (photo) { add("rail", "扶手線", pick("rail"), ED.tool === "rail"); add("dim", "尺寸", pick("dim"), ED.tool === "dim"); add("note", "說明框", pick("note"), ED.tool === "note"); add("arrow", "箭頭", pick("arrow"), ED.tool === "arrow");
     box.appendChild(mk("div", "sep")); add("edit", "改字", () => { const i = ED.sel, s = ED.page.shapes[i]; if (!s || (s.t !== "note" && s.t !== "dim")) return toast("先點一下說明框或尺寸"); const kind = s.t;
-      edAsk(kind === "dim" ? "尺寸（例如 75cm）" : "說明文字", s.s, v => { const t = ED.page.shapes[i]; if (!t || t.t !== kind || (kind === "note" && !v)) return; edPush(); t.s = v; edSave(); }); }); }
+      edAsk(kind === "dim" ? "尺寸文字（留空白＝只有標誌線）" : "說明文字", s.s, v => { const t = ED.page.shapes[i]; if (!t || t.t !== kind || (kind === "note" && !v)) return; edPush(); t.s = v; edSave(); }); }); }
   else { add("room", "房間", pick("room"), ED.tool === "room"); add("wall", "牆", pick("wall"), ED.tool === "wall"); add("door", "門", pick("door"), ED.tool === "door"); add("text", "文字", pick("text"), ED.tool === "text");
     box.appendChild(mk("div", "sep")); for (const k of Object.keys(ITEMS)) add("item-" + k, ITEMS[k].n, () => { ED.tool = "item"; ED.item = k; ED.sel = null; edTools(); edDraw(); }, ED.tool === "item" && ED.item === k);
     box.appendChild(mk("div", "sep")); }
@@ -728,7 +728,7 @@ function photoUp(p) {
   }
   if (d.mode === "new" && d.i != null) { const i = d.i, s = sh[i];
     if (Math.hypot(s.x2 - s.x1, s.y2 - s.y1) < finger(40, 14)) { sh.splice(i, 1); ED.hist.pop(); }       // 太短：當成誤觸
-    else if (s.t === "dim") edAsk("尺寸（例如 75cm；不填就只有箭頭）", "", v => { const t = ED.page.shapes[i]; if (t && t.t === "dim") { t.s = v; edSave(); } }); }
+  }                                                // 尺寸：放開就是一條標誌線，不附文字（負責人 2026-12-02）；真的要加字，選取後按「改字」
   edSave(); edDraw();
 }
 /* ── 平面圖的手勢 ── */
