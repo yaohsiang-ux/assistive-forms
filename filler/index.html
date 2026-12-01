@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Z2xF6e66/N4qYg9F1b8hm4yT8aq2miYLxrvSU60Zaxs=' 'sha256-c4n+39w5QOQmV5flu7Sy9KfLdkr9iYTO1rTV0VcWAUE='; style-src 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; manifest-src 'self'; connect-src 'self' https://*.ts.net:*; worker-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-55Eo3w7ppD6mVaPDL4EESaP1ZoflOtSeSVZb2Z8YyGg=' 'sha256-wUYK1fDCFpuPLVMCO6a9lXXxQEoJ+pqpU271NQOzVlk='; style-src 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; manifest-src 'self'; connect-src 'self' https://*.ts.net:*; worker-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <title>輔具報告填寫器</title>
 <link rel="manifest" href="manifest.webmanifest">
@@ -166,6 +166,11 @@ body:not(.phmode) .card.viauni:not(.has){display:none}
 #mark .mk-ask input{flex:1;min-width:0;padding:10px 11px;border-radius:10px;border:1px solid #57534e;background:#fff;color:#111;font-size:16px}
 .fhint{font-size:12px;color:var(--muted);margin-top:3px}
 .fhint .lnk{background:none;border:0;padding:0 0 0 8px;font:inherit;color:var(--orange);text-decoration:underline;cursor:pointer;white-space:nowrap}
+.fld.syn{border-color:var(--gold);box-shadow:0 0 0 2px var(--gold)}
+.chip.syn{box-shadow:0 0 0 3px var(--gold)}
+.fhint.synh{white-space:pre-line}
+.fhint.synh:empty{display:none}
+#sync-note{white-space:pre-line}
 .seatback{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:8px;font-size:12px;color:var(--muted)}
 .chip.sug{padding:6px 11px;font-size:14px;border-radius:7px;background:var(--bg)}
 .chip.sug.on{background:var(--bg);border:2px solid var(--fg);color:var(--fg);font-weight:700}
@@ -387,7 +392,7 @@ footer .st{flex:1;font-size:12px;color:var(--muted);line-height:1.35;min-width:0
          每次匯出都從原檔重新建一份再寫，不沿用上一次改過的內容。
          有附照片時，另外只「新增」照片檔並在關聯表、類型表各加一行，原有的檔案一個位元組都不動。
    ══════════════════════════════════════════════════════════ */
-const VERSION = "v17";
+const VERSION = "v18";
 const NS_W   = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const NS_W14 = "http://schemas.microsoft.com/office/word/2010/wordml";
 const NS_MC  = "http://schemas.openxmlformats.org/markup-compatibility/2006";
@@ -3064,8 +3069,16 @@ async function startEditor(o) {              // o: {mode, ab, name, values, auto
   for (const k of Object.keys(S.values)) if (!ids.has(k)) delete S.values[k];
   for (const k of Object.keys(S.auto)) if (!ids.has(k)) delete S.auto[k];
   for (const k of Object.keys(S.no)) if (!ids.has(k)) delete S.no[k];
+  S.sync = o.sync || null;                        // 同一位個案其他報告的答案（只有從個案裡開、而且讀得出來才有；v18）
+  const syncNew = S.sync ? syncApply(d.model, S.values, S.no, S.sync.srcs, S.sync) : null;   // 相同的題目帶進空格。要在座椅尺寸之前：身體尺寸帶進來，座椅尺寸才算得出來
+  S.syncSt = syncNew; S.syncSeen = new Set();
   S.seatRule = seatRule;
   const seatNew = seatApply(d.model, S.values, S.no, seatRule, true, null);   // 座椅尺寸：只補空格，之前算好的不動（v14）
+  if (syncNew && syncNew.ids.size && seatMap(d.model)) {      // 這一次開啟時身體尺寸或長度單位跟著別份變了（v18）：用到它們的座椅尺寸（自動算的那幾格）要跟著重算或收回，不能留著舊的
+    const role = seatMap(d.model).role, qd = syncScan(d.model).qdim, only = new Set(); let all = false;      // 量法小方框變了，算它管的那一格尺寸變了
+    for (const id of syncNew.ids) { const r = role.get(qd.has(id) ? qd.get(id).f.id : id); if (!r) continue; if (r.t === "unit") all = true; else if (r.t === "src") for (const k of SEAT_DEP[r.k]) only.add(k); }
+    if (all || only.size) { const s2 = seatApply(d.model, S.values, S.no, seatRule, false, all ? null : only); seatNew.n += s2.n; seatNew.dirty = seatNew.dirty || s2.dirty; }
+  }
   S.seatSu = seatSuNow(d.model, S.values, seatRule);   // 座椅那邊現在的單位（之後換單位時拿來比）
   $("fname").textContent = o.title || o.name.replace(/\.docx$/i, "");
   $("reset").hidden = o.mode === "case";
@@ -3073,8 +3086,10 @@ async function startEditor(o) {              // o: {mode, ab, name, values, auto
   freezeEditor(false);
   show("editor"); render();
   $("status").textContent = d.model.integ.ok ? "—" : "";
-  if (seatNew.dirty) save();
-  if (seatNew.n) toast("已依身體量測自動算出 " + seatNew.n + " 格座椅尺寸（標「自動算」的），請看一下");
+  if (seatNew.dirty || (syncNew && syncNew.dirty)) save();
+  const seatMsg = seatNew.n ? "已依身體量測自動算出 " + seatNew.n + " 格座椅尺寸（標「自動算」的），請看一下" : "";
+  if (syncNew && (syncNew.n || syncNew.upd || syncNew.clr)) toast(syncTell(syncNew) + (seatMsg ? "；" + seatMsg : "，請看一下"));
+  else if (seatMsg) toast(seatMsg);
 }
 function render() {
   const app = $("app"), jump = $("jump");
@@ -3091,6 +3106,7 @@ function render() {
     const n = mk("div", "note warn", "讀不到手機裡存的座椅尺寸加減值，這一份先用預設的（座寬＋" + SEAT_DEF.w + "、座深−" + SEAT_DEF.d + "、腿靠長度與扶手高度不加減）。要用你自己的，請到座椅尺寸按「改加減值」再存一次。");
     n.id = "seat-lost"; frag.appendChild(n);
   }
+  if (S.sync) { const n = mk("div", "note"); n.id = "sync-note"; n.hidden = true; frag.appendChild(n); }   // 從其他報告帶入了幾格、哪幾題不一樣（v18；內容由 syncPaint 填）
   let sn = 0;
   for (const b of S.model.blocks) {
     if (b.kind === "head") {
@@ -3108,6 +3124,7 @@ function render() {
   app.appendChild(frag);
   app.querySelectorAll(".card.delctl").forEach(x => x._paint && x._paint());   // 卡片都放上去之後，才標得出「整張刪掉」的那幾題
   app.querySelectorAll(".card.unictl, .card.viauni").forEach(x => x._tell && x._tell());   // 使用理由：會寫在哪一列的提示、逐列格子要不要顯示
+  syncPaint();                                    // 其他報告帶進來的格子（v18）
   seatPaint();                                    // 座椅尺寸的說明、建議值（v14）
   cushPaint(false);                               // 座墊提醒的說明列（v17）
   refreshCount(); growAll();
@@ -3307,6 +3324,7 @@ function card(b) {
     const rm = mk("button", "btn sm", "移除這一列"); rm.type = "button"; rm.dataset.xrm = b.xrow; rm.onclick = () => xrowRemove(b);
     bar.appendChild(rm); c.appendChild(bar);
   }
+  syncDecor(c, b);                                 // 其他報告帶進來的格子：說明列與連動（v18；要排在座椅尺寸之前）
   cushDecor(c, b);                                 // 「其他建議」與「建議使用輪椅座墊」：座墊提醒（v17）
   seatDecor(c, b);                                 // 身體量測、座椅尺寸的格子：加說明列與連動（v14）
   return c;
@@ -5021,6 +5039,631 @@ function cushDecor(c, b) {                             // 卡片畫好之後：�
   }
 }
 
+/* ── 同一位個案的報告之間：相同的題目填一次，打開另一份時帶入（v18） ─────────────
+   負責人 12/1 定的：
+   · 只同步「身體狀況」：報告書第三節（身體功能與構造及輔具使用相關評估）裡列在 SYNC_HEADS 的那幾個小節，加上身體尺寸。
+     基本資料另有自動帶入；「評估結果」之後、目前使用的輔具、輔具種類、使用情境一律不同步
+   · 哪一題對哪一題（三種；都對不上的就不帶，寧可不帶也不帶錯）：
+     A 小節、題目那一行、選項都一模一樣（方框、填空、「甲/乙」框選）
+     B 「輔具使用之相關診斷」底下的疾病名稱：各份只是換行的位置不同，名稱一樣就是同一個
+       （只認整行從方框開始的、名稱在那個小節只出現一次的、後面沒有接填空的；「其他」「無」這種到處都有的名稱不算）
+     C 身體尺寸依名稱對（SYNC_DIMS）。單位要一樣才帶，不換算；可以選公分／英吋的那幾份，要剛好勾一個才算有單位
+   · 只在「打開這一份」的時候帶（還有你在這一份改勾長度單位、量法小方框的那一下）；匯出、整案分享不會帶——沒打開看過的不算
+   · 一組一起帶、一組一起看（方框、後面的填空、「甲/乙」框選都算在裡面）。一組＝
+       相關診斷：一題（連同它換到下一行的選項。病名那幾行是同一題；「管路/造口」與它下一行的「其他」是另一題）
+       其餘小節：整個小節（同一個小節的幾題常常互斥，例如壓傷的「未曾發生」與「目前有」分在兩張卡片）
+     只帶進「整組都空著、你都沒動過」的地方；你動了其中任何一格，整組就算你的，不再帶、也不再跟著變
+   · 別份有沒有「答這一組」看整組：它在這一組勾了或填了任何東西就算答了，它沒勾的選項＝它說「不是」
+   · 答了這一組的幾份報告要完全一樣才帶；不一樣、或跟這一份已經填的不一樣：不帶，寫在最上面與那幾題下面；之前帶進來的若變成不一樣，收回
+   · 答了這一組的那一份，題目要跟這一份整組對得齊才算數（病名那一題除外：各份的病名本來就不完全一樣）。只對得上一部分＝沒辦法確認它整組說了什麼：
+     不帶，也不拿別份的來拼（免得這一份的「未曾發生」配上那一份的「目前有」）
+   · 有任何一份報告這一次讀不出來：這一次整個不同步、已經帶進來的不動（讀不到≠被移除；只有確定從個案裡移除的那一份，帶進來的才改成算你的）
+   · 填空、框選若是某個方框的（「□異常：＿」「□中風偏癱(左/右)」），那個方框有勾才帶；你取消那個方框，帶進來的那一格一起收回
+   · 帶進來之後你沒動過的，下次打開會跟著來源那一份：它改了就跟著改，它清掉了就跟著清；來源那一份已經不在了就留著、算你的
+   · 來源只看「那一份自己填的」：那一份裡也是帶進來、還沒動過的不算（免得舊的內容在幾份之間傳來傳去）
+   · 長度單位、量法小方框會改變數字的意思，所以綁著數字走：這一份只要有你自己填的身體尺寸，單位就不動；
+     那一格的數字是你自己填的，旁邊的小方框就不動；小方框只跟著「給數字的那一份」一起帶
+   記號：S.no[代號] ＝ "sync=來源報告代號\u0001帶進來的值"（方框的值是 "1"）。S.no 有值本來就是「你動過」的意思，所以基本資料的自動帶入不會碰它；
+   退回舊版時舊版把它當成你自己填的，內容不會不見。你一改，setVal 就把它改回 1（＝你的）。 */
+const SYNC_MARK = "sync=", SYNC_SEP = "\u0001";
+const SYNC_SEC = /^三[、．.]\s*身體功能與構造及輔具使用相關評估/;
+const SYNC_HEADS = new Set(["輔具使用之相關診斷", "相關疾病或障礙", "壓傷(褥瘡)", "※以下數據之長度單位為", "身體尺寸量測", "肌肉張力", "異常肌張力", "皮膚感覺",
+  "坐姿維持能力", "坐姿平衡", "靜態坐姿平衡", "動態坐姿平衡", "在未扶持下，身體重心往該側移動容易失去平衡", "骨盆", "脊柱", "頭部控制", "髖部", "膝部", "踝部",
+  "其他攣縮", "下肢承重能力", "意識狀態", "翻身能力", "轉位能力"]);
+const SYNC_DIAG = "輔具使用之相關診斷";
+const SYNC_LEADS = new Set(["管路/造口"]);                          // 自己一列、題目名稱寫在行首的身體狀況題（有的範本它不在任何白名單標題的那一格底下）：依題目名稱認
+const SYNC_GENERIC = /^(?:其他|無|有|正常|異常|是|否)$/;
+const SYNC_NOGUARD = new Set([SYNC_DIAG, "※以下數據之長度單位為", "身體尺寸量測"]);   // 這幾個小節裡一題一組；其餘小節整個小節一組
+const SYNC_NODIM = /目前使用|已使用|現有|照顧者|規格|配置/;          // 這種小節裡的尺寸不是「這個人的身體尺寸」：不依名稱對
+const SYNC_DIM_HEADS = new Set(["輔具使用之相關診斷", "※以下數據之長度單位為", "身體尺寸量測", "身體及空間量測", "身體功能與構造評估", "殘肢量測", "主要問題之部位", "其他相關狀況"]);   // 身體尺寸只在這幾個小節裡認（37 份範本裡量身高體重的地方；範本改版多了別的小節，要看過再加）
+const SYNC_BOX = /[□☐■☑▓]/g, SYNC_BOX0 = /^[□☐■☑▓]/;
+const SYNC_UNIT = /^(.*長度單位為[：:])?[□☐■☑▓]公分[□☐■☑▓]英吋$/;
+const SYNC_PRE = "(?:^|[：:，,；;、。)）])(?:\\d{1,2}[.．])?";     // 名稱前面要是開頭或標點（「主要照顧者身高」不是「身高」）；前面的題號不算
+const syncRe = s => new RegExp(SYNC_PRE + "(?:" + s + ")$");
+const SYNC_DIMS = [                                                // 負責人 12/1 確認：坐面最寬處＝臀寬、膝窩至腳底＝膝窩高、肩峰距離＝肩寬、胸廓寬度＝胸寬
+  { k: "H",  n: "身高",       re: syncRe("(?:個案)?身高約?[：:]") },
+  { k: "KG", n: "體重",       re: syncRe("體重約?[：:]"), kg: true },
+  { k: "WA", n: "腰圍",       re: syncRe("腰圍約?[：:]") },
+  { k: "W",  n: "臀寬",       re: syncRe("臀寬約?[：:]?|坐面最寬處[：:]") },
+  { k: "D",  n: "臀至膝窩",   re: syncRe("臀至膝窩長?[：:]?") },
+  { k: "L",  n: "膝窩高",     re: syncRe("膝窩至腳底[：:]|(?:個案)?膝窩高[：:]") },
+  { k: "SC", n: "肩胛下角高", re: syncRe("肩胛下角高[：:]") },
+  { k: "AX", n: "腋窩高",     re: syncRe("腋窩高度?[：:]") },
+  { k: "AC", n: "肩峰高度",   re: syncRe("肩峰高度[：:]") },
+  { k: "SW", n: "肩寬",       re: syncRe("肩峰距離[：:]|肩寬[：:]") },
+  { k: "CW", n: "胸寬",       re: syncRe("胸廓寬度[：:]|胸寬[：:]") },
+  { k: "CD", n: "胸廓厚度",   re: syncRe("胸廓厚度[：:]") },
+  { k: "OC", n: "枕骨中心高", re: syncRe("枕骨中心高[：:]") },
+  { k: "UA", n: "上臂垂直高", re: syncRe("上臂垂直高[：:]") },
+];
+const SYNC_QUAL = { W: "臀寬", L: "含鞋", SC: "腋窩高", OC: "頭高", UA: "上臂長" };   // 同一題後面的小方框（另一種量法）
+const SYNC_QKEY = { SC: "AX", OC: "OC2", UA: "UA2" };              // 勾了那個小方框，這一格量的其實是另一個尺寸（臀寬、含鞋照負責人的意思不分）
+const SYNC_SCANS = new WeakMap();
+const syncNorm = s => ci(String(s == null ? "" : s)).replace(/[\s　＿_]+/g, "");
+const syncBare = s => syncNorm(s).replace(SYNC_BOX, "");
+const syncHeadKey = s => syncNorm(s).replace(/（/g, "(").replace(/）/g, ")").replace(/\(可複選\)/g, "").replace(/[：:]+$/, "");
+const syncStrip = s => syncNorm(s).replace(/[()（）]/g, "");
+const syncLab = s => syncNorm(s).split(/[□☐■☑▓]/)[0];              // 方框的名稱：有的範本會把下一個方框連名稱一起讀進來（編號 27「腸造口□膀胱造口」），只取前面那一段
+
+/* 卡片 b 是不是真的歸標題 h 管。標題寫在表格的格子裡時，它只管「同一列」與「那一格往下合併到的列」；
+   排在它後面、但已經是別的列（左邊另有自己的名稱，只是沒被認成標題）的題目不算——那是別的題目，只是中間剛好沒有別的標題 */
+function syncUnder(h, b) {
+  if (!h || !h.tr || !h.tc) return true;                           // 標題不在表格裡：管到下一個標題為止
+  if (!b.tr) return false;
+  const rows = tblRows(h.tr), i0 = rows.indexOf(h.tr);
+  let tr = b.tr, i1 = rows.indexOf(tr);
+  while (i1 < 0 && tr) {                                           // 卡片在那一列裡面的小表格：往外找到屬於同一張表的那一列
+    let p = tr.parentNode; while (p && !(p.nodeType === 1 && isEl(p, NS_W, "tr"))) p = p.parentNode;
+    tr = p; i1 = tr ? rows.indexOf(tr) : -1;
+  }
+  if (i0 < 0 || i1 < i0) return false;
+  const hc = rowCells(h.tr).find(x => x.tc === h.tc); if (!hc) return false;
+  for (let i = i0 + 1; i <= i1; i++) { const c = rowCells(rows[i]).find(x => x.col === hc.col); if (!c || !vmCont(c.tc)) return false; }
+  return true;
+}
+/* 這份文件裡哪些格子可以同步、各自的「身分」是什麼。只看文件結構，跟填了什麼無關。
+   回傳 { ents: 代號 → 那一格, bySig: 身分 → 那一格, groups: 組的代號 → { ents: 這一組的格子, blocks: 這一組的卡片, guard: 是不是整個小節一組 },
+           bgk: 卡片 → 它屬於哪一組, units: 長度單位（每組兩個方框）, qdim: 量法小方框的代號 → 它管的那一格尺寸, live: 改了要馬上重對的方框（長度單位、量法） }
+   每一格：{ f, b, t: "cb"|"txt"|"alt"|"dim", sigs, head, gk: 哪一組, role: "unit"|"qual", owner: 這一格是哪個方框的,
+             dim: { k, n, unit: "cm"|"kg"|"in"|[公分方框, 英吋方框], q: 量法小方框 } } */
+function syncScan(model) {
+  if (SYNC_SCANS.has(model)) return SYNC_SCANS.get(model);
+  const res = { ents: new Map(), bySig: new Map(), groups: new Map(), bgk: new Map(), units: [], qdim: new Map(), live: new Set() };
+  const B = model.blocks, list = [], seen = new Map(), diagN = new Map(), qualIds = new Set();
+  const ok = b => !!b && b.kind === "q" && Array.isArray(b.items) && !b.delCtl && !b.addCtl && !b.uniCtl && !b.phOnly && !b.grid && !b.cellFld && !b.altOnly && !b.xrow;
+  let inSec = false, head = "", hk = "", headRaw = "", unit = null, hi = 0, qi = 0, wl = false, gk = "", hb = null, wl0 = false, guard = false;
+  const add = (f, b, t, sig, extra) => { const e = Object.assign({ f, b, t, sigs: [sig], head: headRaw, gk, guard }, extra || {}); list.push(e); seen.set(sig, (seen.get(sig) || 0) + 1); return e; };
+  const before = (c, t) => { const el = fieldEl(c); return !!el && !!t && !!(el.compareDocumentPosition(t) & 4); };      // 方框 c 在文件裡排在 t 前面
+  const bump = k => diagN.set(k, (diagN.get(k) || 0) + 1);
+  for (let i = 0; i < B.length; i++) {
+    const b = B[i];
+    if (b.kind === "head") {
+      if (secHead(b.text)) inSec = SYNC_SEC.test(ci(String(b.text || "")).trim());
+      head = syncNorm(b.text); hk = syncHeadKey(b.text); headRaw = String(b.text || "").trim(); unit = null; hi++; qi++;      // 換了小節：長度單位管到這裡為止
+      wl0 = SYNC_HEADS.has(hk); hb = b;
+      continue;
+    }
+    if (!inSec || !ok(b)) continue;
+    const under = wl0 && syncUnder(hb, b);                         // 一般的方框、填空：要真的歸這個白名單小節管，
+    wl = under || SYNC_LEADS.has(syncHeadKey(ownLead(b) || b.cont || ""));      // 或是題目名稱在白名單裡（連同它換到下一行的選項），才同步。身體尺寸另外依名稱認，不看這個
+    if (!b.cont) qi++;                                             // 整行從方框開始、接上一題的（b.cont）跟上一題同一組
+    guard = under && !SYNC_NOGUARD.has(hk);                        // 整個小節一組（其餘是一題一組）
+    gk = guard ? "h" + hi : "q" + qi;
+    const cbs = b.items.filter(x => x.type === "cb"), txs = b.items.filter(x => x.type === "txt");
+    const bt = syncNorm(b.text), bare = syncBare(b.text), nth = new Map(), hasCb = cbs.length > 0;
+    const base = [head, syncNorm(b.title), syncNorm(b.rowCtx), syncNorm(b.cont), bt].join(SYNC_SEP);      // 連「接的是哪一題」一起比（「管路/造口」的「□其他：」跟診斷的「□其他：」不是同一題）
+    const count = k => { const n = (nth.get(k) || 0) + 1; nth.set(k, n); return n; };
+    // 長度單位「□公分 □英吋」：管它後面、同一個小節裡沒寫單位的身體尺寸。
+    // 認法：整行就是「(…長度單位為：)□公分□英吋」、剛好兩個方框（照順序前面是公分、後面是英吋）；沒有自己的開頭時，上一行要是「…長度單位為：」。座椅的單位不算
+    const um = cbs.length === 2 && !txs.length && !/座椅/.test(bare + hk) && !SYNC_NODIM.test(hk) ? SYNC_UNIT.exec(bt) : null, prev = i > 0 ? syncBare(B[i - 1].text) : "";
+    if (um && (um[1] || (/長度單位為[：:]$/.test(prev) && !/座椅/.test(prev)))) {
+      unit = unit ? "dup" : cbs;                                     // 同一個小節裡出現兩組：分不出哪一組管哪幾格，後面的尺寸就不同步
+      res.units.push({ cbs, b, e: [add(cbs[0], b, "cb", "U|cm", { role: "unit" }), add(cbs[1], b, "cb", "U|in", { role: "unit" })] });
+      continue;
+    }
+    const ownerOf = new Map(); let lastCb = null;                    // 填空是哪個方框的：它前面最近的那個方框（中間沒有別的方框）；中間有分號的不算（「□徐動；對於坐姿的影響：＿」是整題共用的）
+    for (const x of b.items) {
+      if (x.type === "cb") lastCb = x;
+      else if (x.type === "txt") { if (/[；;]/.test(String(x.ctx || ""))) lastCb = null; if (lastCb) ownerOf.set(x, lastCb); }
+    }
+    for (const f of txs) {
+      const pick1 = !!(f.opts && f.opts.length);                     // 下拉選單（例：壓傷的分級）：當成一般填空一起同步，選項要一模一樣
+      if ((f.kind !== "text" && !pick1) || f.pad || f.hidden || f.viaUni || f.cell || f.uni) continue;
+      const x = syncNorm(f.ctx); if (!x) continue;
+      const d = pick1 || !SYNC_DIM_HEADS.has(hk) || SYNC_NODIM.test(hk + SYNC_SEP + x + SYNC_SEP + syncNorm(b.title) + syncNorm(b.rowCtx)) ? null : SYNC_DIMS.find(z => z.re.test(x));
+      if (!d) {                                                      // 一般的填空。長度單位管到的範圍裡、認不出是哪個尺寸的不同步（不知道它跟單位有沒有關係）
+        if (wl && !unit) add(f, b, "txt", ["A", "txt", base, x, count("t" + SYNC_SEP + x)].concat(pick1 ? [String(f.kind), f.opts.join("\u0002")] : []).join(SYNC_SEP), { owner: ownerOf.get(f) || null });
+        continue;
+      }
+      const m = RE_UNIT.exec(ci(f.next || "")), u = m ? m[1] : "";
+      const un = /^(?:公分|cm)$/i.test(u) ? "cm" : /^(?:公斤|kg)$/i.test(u) ? "kg" : /^(?:英吋|吋)$/.test(u) ? "in" : u ? "" : (Array.isArray(unit) ? "sel" : "");
+      if (!un || !!d.kg !== (un === "kg")) continue;                 // 單位看不出來、或跟這個尺寸不搭：這一格不同步
+      let q = null; const qn = SYNC_QUAL[d.k];
+      if (qn) {
+        if (cbs.length === 1 && syncStrip(syncLab(cbs[0].label)) === qn) q = { f: cbs[0], b };
+        else if (!cbs.length) {                                      // 小方框自己佔下一行（編號 01 的「(□上臂長)」）
+          const nb = B[i + 1], nc = ok(nb) ? nb.items.filter(z => z.type === "cb") : [];
+          if (nc.length === 1 && !nb.items.some(z => z.type === "txt") && syncStrip(syncBare(nb.text)) === qn && syncStrip(syncLab(nc[0].label)) === qn) q = { f: nc[0], b: nb };
+        }
+      }
+      const de = add(f, b, "dim", "C|" + d.k, { dim: { k: d.k, n: d.n, unit: un === "sel" ? unit : un, q: q ? q.f : null } });
+      if (q && !qualIds.has(q.f.id)) { qualIds.add(q.f.id); add(q.f, q.b, "cb", "Q|" + d.k, { role: "qual", qk: d.k }); res.qdim.set(q.f.id, de); }
+    }
+    const fill = new Set();                                          // 後面緊接著填空的方框（「□罕見疾病(疾病名)：＿」）：不能只看名稱
+    b.items.forEach((x, k) => { if (x.type !== "cb") return; let j = k + 1; while (j < b.items.length && b.items[j].type !== "cb" && b.items[j].type !== "txt") j++; if (j < b.items.length && b.items[j].type === "txt") fill.add(x); });
+    for (const f of cbs) {
+      if (qualIds.has(f.id)) continue;
+      const lab = syncLab(f.label); if (!lab) continue;
+      if (hk === SYNC_DIAG) bump("cb" + SYNC_SEP + lab);
+      if (!wl) continue;
+      const e = add(f, b, "cb", ["A", "cb", base, lab, count("c" + SYNC_SEP + lab)].join(SYNC_SEP));
+      if (hk === SYNC_DIAG && SYNC_BOX0.test(bt) && !fill.has(f) && !/[：:]$/.test(lab) && !SYNC_GENERIC.test(lab)) e.diag = "cb" + SYNC_SEP + lab;
+    }
+    for (const f of b.items) {
+      if (f.type !== "alt" || !wl) continue;
+      const lab = syncNorm(f.label), cx = syncNorm(f.ctx); if (!lab) continue;
+      const t0 = f.parts && f.parts[0] && f.parts[0].segs[0] ? f.parts[0].segs[0].t : null;
+      let own = null; for (const c of cbs) if (before(c, t0)) own = c;      // 這一組框選是哪一個方框的（「□中風偏癱(左/右)」）：文件裡排在它前面最近的那個方框，而且那個方框的名稱裡有這幾個字
+      if (own && !syncNorm(own.label).includes(lab)) own = null;
+      const e = add(f, b, "alt", ["A", "alt", base, cx, lab, count("a" + SYNC_SEP + cx + SYNC_SEP + lab)].join(SYNC_SEP), { owner: own });
+      if (hk === SYNC_DIAG && cx && SYNC_BOX0.test(bt)) { e.diag = "alt" + SYNC_SEP + cx + SYNC_SEP + lab; bump(e.diag); }
+    }
+  }
+  for (const e of list) if (e.diag && diagN.get(e.diag) === 1) { const s = "B" + SYNC_SEP + e.diag; e.sigs.push(s); seen.set(s, (seen.get(s) || 0) + 1); }
+  for (const e of list) {
+    e.sigs = e.sigs.filter(s => seen.get(s) === 1);                // 同一份裡對到不只一格的身分：分不出是哪一格，兩邊都不算
+    if (!e.sigs.length || res.ents.has(e.f.id)) continue;
+    res.ents.set(e.f.id, e);
+    for (const s of e.sigs) res.bySig.set(s, e);
+  }
+  for (const [id, de] of [...res.qdim]) if (res.ents.get(de.f.id) !== de) { res.qdim.delete(id); const q = res.ents.get(id); if (q && q.role === "qual") { res.ents.delete(id); for (const s2 of q.sigs) res.bySig.delete(s2); } }   // 尺寸那一格不能同步：旁邊的小方框也不算
+  for (const e of res.ents.values()) {                             // 一般的方框、填空、框選：分組
+    if (e.role || e.t === "dim") continue;
+    if (!res.groups.has(e.gk)) res.groups.set(e.gk, { gk: e.gk, ents: [], blocks: new Set(), guard: e.guard, loose: false });
+    const g = res.groups.get(e.gk); g.ents.push(e); g.blocks.add(e.b); res.bgk.set(e.b, e.gk);
+    if (e.sigs.some(s2 => s2[0] === "B")) g.loose = true;         // 病名那一題：各份的病名本來就不完全一樣，別份只對得上一部分也可以（每個病名各自獨立）
+  }
+  for (const u of res.units) u.sync = u.e.every(e => res.ents.get(e.f.id) === e);      // 兩個方框的身分都留著（這一份只有這一組單位），才能跟別份互相帶
+  for (const e of res.ents.values()) if (e.t === "dim") {          // 改了這些方框，身體尺寸要馬上重對：長度單位、量法小方框
+    if (e.dim.q) res.live.add(e.dim.q.id);
+    if (Array.isArray(e.dim.unit)) for (const c of e.dim.unit) res.live.add(c.id);
+  }
+  for (const u of res.units) for (const c of u.cbs) res.live.add(c.id);
+  SYNC_SCANS.set(model, res);
+  return res;
+}
+/* 一份報告（o＝{ scan, values, no }）裡的值與記號 */
+const syncGet = (o, f) => o.values[f.id] !== undefined ? o.values[f.id] : f.orig;
+function syncMarkOf(no, id) {
+  const s = no[id]; if (typeof s !== "string" || !s.startsWith(SYNC_MARK)) return null;
+  const k = s.indexOf(SYNC_SEP); return k < 0 ? null : { rid: s.slice(SYNC_MARK.length, k), v: s.slice(k + 1) };
+}
+function syncValid(o, f) {                                         // 這一格是帶進來的、而且之後沒被動過：回傳記號；否則 null
+  const m = syncMarkOf(o.no, f.id); if (!m) return null;
+  const v = syncGet(o, f);
+  return (f.type === "cb" ? (!!v && m.v === "1") : String(v == null ? "" : v) === m.v) ? m : null;
+}
+function syncCbState(o, b) {                                       // 這一題的方框現在算誰的："own"＝動過（或本來就有勾）；"carried"＝帶進來之後沒動過；"empty"
+  let own = false, carried = false;
+  for (const f of b.items) {
+    if (f.type !== "cb") continue;
+    if (syncMarkOf(o.no, f.id)) { if (syncValid(o, f)) carried = true; else own = true; }
+    else if (o.no[f.id] || syncGet(o, f)) own = true;
+  }
+  return own ? "own" : carried ? "carried" : "empty";
+}
+function syncTxtState(o, f) {                                      // 這一格（填空、框選、尺寸）現在算誰的
+  if (syncValid(o, f)) return "carried";
+  const v = syncGet(o, f);
+  return o.no[f.id] || String(v == null ? "" : v).trim() !== "" ? "own" : "empty";
+}
+function syncGroupState(o, g) {                                    // 這一組現在算誰的：有任何一格是 "own" 就是 "own"
+  let own = false, carried = false;
+  for (const b of g.blocks) { const s = syncCbState(o, b); if (s === "own") own = true; else if (s === "carried") carried = true; }
+  for (const e of g.ents) { if (e.t === "cb") continue; const s = syncTxtState(o, e.f); if (s === "own") own = true; else if (s === "carried") carried = true; }
+  if (!own) for (const b of g.blocks) for (const f of b.items) {     // 這一組的卡片上不在同步範圍裡的填空、框選：你填過或動過，整組一樣算你的（不能讓同步去動它旁邊的東西）
+    if ((f.type !== "txt" && f.type !== "alt") || o.scan.ents.has(f.id)) continue;
+    const v = syncGet(o, f); if (o.no[f.id] || String(v == null ? "" : v).trim() !== "") { own = true; break; }
+  }
+  return own ? "own" : carried ? "carried" : "empty";
+}
+function syncVal(o, e) {                                           // 這一格現在的答案（方框：有沒有勾；其餘：字。所屬的方框沒勾的填空、框選當成沒填）
+  if (e.t === "cb") return !!syncGet(o, e.f);
+  if (e.owner && !syncGet(o, e.owner)) return "";
+  const v = syncGet(o, e.f); return String(v == null ? "" : v).trim();
+}
+function syncGroupHas(o, g) {                                      // 這一組有沒有勾或填任何東西
+  for (const b of g.blocks) for (const f of b.items) if (f.type === "cb" && syncGet(o, f)) return true;
+  for (const e of g.ents) if (e.t !== "cb" && syncVal(o, e) !== "") return true;
+  for (const b of g.blocks) for (const f of b.items) { if ((f.type !== "txt" && f.type !== "alt") || o.scan.ents.has(f.id)) continue; const v = syncGet(o, f); if (String(v == null ? "" : v).trim() !== "") return true; }
+  return false;
+}
+const syncOwnTxt = (o, f) => { if (syncValid(o, f)) return ""; const v = syncGet(o, f); return String(v == null ? "" : v).trim(); };   // 那一份自己填的字（帶進來沒動過的不算）
+const syncUnit = (o, u) => { if (!Array.isArray(u)) return u; const a = !!syncGet(o, u[0]), b = !!syncGet(o, u[1]); return a === b ? null : a ? "cm" : "in"; };
+const syncOwnDim = (o, cbs) => { for (const e of o.scan.ents.values()) if (e.t === "dim" && e.dim.unit === cbs && syncTxtState(o, e.f) === "own" && String(syncGet(o, e.f) || "").trim() !== "") return true; return false; };   // 這組單位管的尺寸裡，有沒有那一份自己填的
+function syncDims(o) {                                             // 這一份現在的身體尺寸：實際的尺寸 → { e, u: 單位（沒勾清楚是 null） }
+  const out = new Map(), dup = new Set();
+  for (const e of o.scan.ents.values()) {
+    if (e.t !== "dim") continue;
+    const d = e.dim, k = d.q && SYNC_QKEY[d.k] && syncGet(o, d.q) ? SYNC_QKEY[d.k] : d.k;
+    if (out.has(k)) dup.add(k);
+    out.set(k, { e, k, u: syncUnit(o, d.unit) });
+  }
+  for (const k of dup) out.delete(k);                              // 同一個尺寸在這一份有兩格：分不出來，都不算
+  return out;
+}
+function syncFind(src, e) {                                        // 來源那一份裡，跟 e 是同一題的那一格
+  for (const s of e.sigs) { const x = src.scan.bySig.get(s); if (x && x.t === e.t) return x; }
+  return null;
+}
+const syncCut = (s, n) => { s = String(s || "").replace(/\s+/g, " ").trim(); return s.length > n ? s.slice(0, n) + "…" : s; };
+function syncName(e) {                                             // 這一題叫什麼（寫提醒用）
+  if (e.t === "dim") {                                             // 用這一份自己的叫法（「坐面最寬處」）；叫法裡本來就有通用名稱的用通用名稱（「身高約」→「身高」）
+    const loc = String(e.f.show || e.f.label || e.f.ctx || "").replace(/＿.*$/, "").replace(/[：:\s]+$/, "").replace(/^.*[：:，,]/, "").replace(/^\d{1,2}[.．]/, "").trim();
+    return !loc || loc.includes(e.dim.n) ? e.dim.n : syncCut(loc, 14);
+  }
+  if (e.role === "unit") return "長度單位";
+  if (e.t === "txt") return syncCut(String(e.f.show || e.f.label || e.f.ctx || "").replace(/[：:＿\s]+$/, ""), 14) || syncCut(e.head, 14);
+  return syncCut(String(ownLead(e.b) || e.b.title || e.head || e.b.text || "").replace(/[(（]可複選[)）]/g, "").replace(/[：:\s]+$/, ""), 14);
+}
+/* 把其他報告的答案對進這一份草稿。srcs＝同一位個案的其他報告（syncLoad 讀出來的；沒有別份時是空的，照樣要走一遍）。
+   ctx＝{ all: 個案裡其他報告的代號, bad: 這一次讀不出來的那幾份 }（沒給就當成 srcs 就是全部、沒有讀不出來的）。
+   回傳 { n: 新帶入幾格, upd: 跟著來源改了幾格, clr: 收回幾格, dirty, diffs: 不一樣而沒帶的, held: 單位沒對上而沒帶的身體尺寸,
+           log: 這一次改掉、收回了哪幾格（之前帶入的），畫面上要講清楚, ids: 這一次內容有變的格子, paused: 有幾份讀不出來（這一次沒有同步） } */
+function syncApply(model, values, no, srcs, ctx) {
+  const scan = syncScan(model), me = { scan, values, no };
+  const st = { n: 0, upd: 0, clr: 0, dirty: false, diffs: [], held: [], log: [], ids: new Set(), paused: 0 };      // ids＝這一次內容有變的格子（座椅尺寸要跟著重算的看這個）
+  if (!scan.ents.size || !srcs) return st;
+  const get = f => syncGet(me, f);
+  const put = (f, v) => { if (f.type === "cb" ? !!v === !!f.orig : String(v) === String(f.orig == null ? "" : f.orig)) delete values[f.id]; else values[f.id] = v; st.ids.add(f.id); st.dirty = true; };
+  const here = rid => srcs.some(s => s.rid === rid);
+  const all = ctx && ctx.all ? ctx.all : new Set(srcs.map(s => s.rid)), bad = ctx && ctx.bad ? ctx.bad : new Set();
+  const gone = rid => !bad.has(rid) && (!all.has(rid) || !here(rid));      // 那一份確定不在了（從個案裡移除，或它已經沒有任何內容）；這一次讀不出來的不算
+  // ○ 有任何一份這一次讀不出來：它可能有不一樣的答案、也可能是某些格子的來源——沒辦法確認。這一次整個不同步，連記號都不整理，草稿原封不動
+  if (bad.size) { st.paused = bad.size; return st; }
+  const mine = f => { no[f.id] = 1; st.dirty = true; };                                    // 改成「算你的」
+  const mark = (f, rid, v) => { no[f.id] = SYNC_MARK + rid + SYNC_SEP + v; st.dirty = true; };
+  const dropCb = (f, e) => { put(f, false); delete no[f.id]; st.clr++; st.dirty = true; if (e) st.log.push({ k: "clr", e }); };   // 收回一個帶進來的勾
+  const dropTxt = e => { put(e.f, ""); delete no[e.f.id]; st.clr++; st.dirty = true; st.log.push({ k: "clr", e }); };            // 收回一格帶進來的字
+  const same = (e, a, b) => a === b || (e.t === "dim" && seatNum(a) !== null && seatNum(a) === seatNum(b));
+  const tell = (e, o) => o.tag + (e.t === "alt" ? "" : "「" + syncCut(o.v, 12) + "」");
+  // ○ 先整理記號：來源那一份確定不在了的、跟格子裡的內容對不上的，一律改成「算你的」（之後就照你自己填的處理，不會被別份蓋掉）
+  for (const e of scan.ents.values()) { const m = syncMarkOf(no, e.f.id); if (m && (gone(m.rid) || !syncValid(me, e.f))) mine(e.f); }
+  for (const id of Object.keys(no)) if (!scan.ents.has(id) && syncMarkOf(no, id)) { no[id] = 1; st.dirty = true; }      // 現在已經不在同步範圍裡的格子還留著記號：一樣改成算你的
+  // 一、長度單位：這一份只要有你自己勾的單位、或你自己填的身體尺寸，就不動。來源那一份的單位也要是「它自己決定的」才算
+  for (const u of scan.units) {
+    if (syncCbState(me, u.b) === "own" || syncOwnDim(me, u.cbs)) { for (const c of u.cbs) if (syncMarkOf(no, c.id)) mine(c); continue; }
+    if (!u.sync) continue;
+    const says = [];
+    for (const s of srcs) {
+      const su = s.scan.units.filter(x => x.sync); if (su.length !== 1) continue;
+      const v = su[0], touched = v.cbs.some(c => s.no[c.id] && !syncMarkOf(s.no, c.id));
+      if (syncCbState(s, v.b) !== "own" || !(touched || syncOwnDim(s, v.cbs))) continue;      // 範本本來就勾著、那一份又沒有自己填的尺寸：不算它選的
+      const x = syncUnit(s, v.cbs); if (x) says.push({ s, x });
+    }
+    if (!says.length || !says.every(z => z.x === says[0].x)) {      // 沒有人說、或說的不一樣：之前帶進來的勾收回
+      for (let k = 0; k < 2; k++) if (syncMarkOf(no, u.cbs[k].id)) dropCb(u.cbs[k], u.e[k]);
+      if (says.length) st.diffs.push({ id: u.cbs[0].id, e: u.e[0], kind: "clash", say: says.map(z => z.s.tag) });
+      continue;
+    }
+    const k = says[0].x === "cm" ? 0 : 1, f = u.cbs[k], rids = says.map(z => z.s.rid), m = syncValid(me, f);
+    if (syncMarkOf(no, u.cbs[1 - k].id)) dropCb(u.cbs[1 - k], u.e[1 - k]);
+    if (!get(f)) { put(f, true); st.n++; st.dirty = true; }
+    if (!m || !rids.includes(m.rid)) mark(f, rids[0], "1");
+  }
+  // 二、一般的方框、填空、框選：一組一起看、一組一起帶
+  const gst = new Map();                                           // 來源那一份某一組的狀態（算過的記著）
+  const srcState = (s, xg) => { let m = gst.get(s); if (!m) gst.set(s, m = new Map()); if (!m.has(xg)) m.set(xg, { st: syncGroupState(s, xg), has: syncGroupHas(s, xg) }); return m.get(xg); };
+  for (const g of scan.groups.values()) {
+    const state = syncGroupState(me, g), e0 = g.ents[0];
+    const pics = [], blind = [];
+    for (const s of srcs) {
+      const p = new Map(); let any = false;
+      for (const e of g.ents) {
+        const x = syncFind(s, e), xg = x ? s.scan.groups.get(x.gk) : null; if (!xg) continue;
+        const z = srcState(s, xg); if (z.st !== "own") continue;                    // 那一份的這一組不是它自己填的（帶進來的、或沒填）：不算
+        p.set(e.f.id, syncVal(s, x)); if (z.has) any = true;
+      }
+      if (!any) continue;                                          // 那一份在這一組勾了或填了東西，才算它答了；它答了卻沒勾的選項＝它說「不是」
+      if (!g.loose && p.size < g.ents.length) blind.push(s); else pics.push({ s, p });      // 它答了，但題目跟這一份整組對不齊：沒辦法確認它說了什麼
+    }
+    if (state === "own") {                                         // 這一組你自己動過：整組算你的；只看要不要提醒
+      for (const e of g.ents) {
+        if (!syncMarkOf(no, e.f.id)) continue;
+        if (e.t !== "cb" && e.owner && !get(e.owner)) dropTxt(e); else mine(e.f);      // 所屬的方框已經沒勾的那一格收回，其餘留著、算你的
+      }
+      if (syncGroupHas(me, g)) {
+        const bad = pics.filter(x => [...x.p].some(([id, v]) => syncVal(me, scan.ents.get(id)) !== v));
+        if (bad.length) st.diffs.push({ id: e0.f.id, e: e0, gk: g.gk, kind: "mine", say: bad.map(x => x.s.tag) });
+      }
+      continue;
+    }
+    const want = new Map(), from = new Map(); let clash = false;
+    for (const { s, p } of pics) for (const [id, v] of p) {
+      if (want.has(id) && want.get(id) !== v) clash = true; else want.set(id, v);
+      if (v !== false && v !== "") { if (!from.has(id)) from.set(id, []); from.get(id).push(s.rid); }
+    }
+    if (!pics.length || clash || blind.length) {                   // 現在沒有人答這一組、答的不一樣、或有一份對不齊（不能拿別份的來拼）：不帶；之前帶進來的收回（畫面上寫「沒有帶」，格子裡就不能留著舊的）
+      for (const e of g.ents) if (syncValid(me, e.f)) { if (e.t === "cb") dropCb(e.f, e); else dropTxt(e); }
+      if (blind.length) st.diffs.push({ id: e0.f.id, e: e0, gk: g.gk, kind: "blind", say: blind.map(s => s.tag) });
+      else if (clash) st.diffs.push({ id: e0.f.id, e: e0, gk: g.gk, kind: "clash", say: pics.map(x => x.s.tag) });
+      continue;
+    }
+    for (const e of g.ents) {
+      const f = e.f, m = syncValid(me, f), rids = from.get(f.id);
+      // 病名那一題裡，不是依名稱對的格子（「□其他：＿」這種要整行一樣才對得上的）：答了這一題的每一份都要對得上這一格才帶，免得漏看對不上的那一份寫了什麼
+      const v = g.loose && !e.sigs.some(s2 => s2[0] === "B") && !pics.every(x => x.p.has(f.id)) ? undefined : want.get(f.id);
+      if (e.t === "cb") {
+        if (v === true) { if (!get(f)) { put(f, true); st.n++; } if (!m || !rids.includes(m.rid)) mark(f, rids[0], "1"); }
+        else if (m) dropCb(f, e);
+        continue;
+      }
+      if (typeof v === "string" && v !== "" && (!e.owner || want.get(e.owner.id) === true)) {      // 是某個方框的填空、框選：那個方框也帶進來了才帶
+        const raw = String(get(f) == null ? "" : get(f));
+        if (raw !== v) { put(f, v); if (raw.trim() === "") st.n++; else { st.upd++; st.log.push({ k: "upd", e }); } }
+        if (!m || !rids.includes(m.rid) || m.v !== v) mark(f, rids[0], v);
+      } else if (m) dropTxt(e);
+    }
+  }
+  // 三、身體尺寸（連同旁邊的量法小方框）。單位對好之後才看數字。offers＝其他報告自己填的、單位相同的
+  const one = (e, offers) => {
+    const f = e.f, m = syncValid(me, f), raw = String(get(f) == null ? "" : get(f)), cur = raw.trim();
+    if (!offers.every(o => same(e, o.v, offers[0].v))) {            // 其他報告之間不一樣：不帶；之前帶進來的收回
+      if (m) dropTxt(e);
+      st.diffs.push({ id: f.id, e, kind: "clash", say: offers.map(o => tell(e, o)) }); return null;
+    }
+    const o = (m && offers.find(x => x.rid === m.rid)) || offers[0];
+    if (raw !== o.v) { put(f, o.v); if (cur === "") st.n++; else { st.upd++; st.log.push({ k: "upd", e }); } }
+    if (!m || m.rid !== o.rid || m.v !== o.v) mark(f, o.rid, o.v);
+    return o;
+  };
+  const theirs = srcs.map(s => ({ s, d: syncDims(s) })), bases = new Set();
+  for (const e of scan.ents.values()) if (e.t === "dim") bases.add(e.dim.k);
+  const collect = (key, u) => {                                    // 其他報告裡這個尺寸、單位相同的：offers；單位不同的：other；單位沒勾清楚的：wait（waits＝是哪幾份）
+    const offers = [], other = [], waits = []; let wait = false;
+    for (const { s, d } of theirs) {
+      const x = d.get(key); if (!x) continue;
+      const v = syncOwnTxt(s, x.e.f); if (v === "") continue;
+      if (x.u === null || u === null) { wait = true; if (x.u === null) waits.push(s.tag); } else if (x.u !== u) other.push(s.tag); else offers.push({ rid: s.rid, tag: s.tag, v, s, x });
+    }
+    return { offers, other, wait, waits };
+  };
+  for (const e of scan.ents.values()) {
+    if (e.t !== "dim") continue;
+    const f = e.f, d = e.dim, q = d.q, ts = syncTxtState(me, f), u = syncUnit(me, d.unit);
+    const alt = q && SYNC_QKEY[d.k] && !bases.has(SYNC_QKEY[d.k]) ? SYNC_QKEY[d.k] : null;      // 勾了小方框之後這一格代表的尺寸（這一份另外有那個尺寸的格子時不換）
+    const qOwn = !!q && !syncValid(me, q) && (!!no[q.id] || !!get(q));                          // 小方框是你自己決定的（或範本本來就勾著）
+    const keyNow = alt && get(q) ? alt : d.k;
+    const dropQ = () => { if (q && syncValid(me, q)) dropCb(q, null); };
+    if (ts === "own") {                                            // 數字是你自己填的：旁邊的小方框鎖住（不讓別份改掉這個數字的意思），只看要不要提醒
+      const cur = String(get(f) || "").trim();
+      if (q && syncMarkOf(no, q.id)) { if (cur === "" && syncValid(me, q)) dropCb(q, null); else mine(q); }      // 你把帶進來的數字整格清掉：旁邊帶進來的小方框一起收回
+      if (cur !== "" && u !== null) { const bad = collect(keyNow, u).offers.filter(o => !same(e, o.v, cur)); if (bad.length) st.diffs.push({ id: f.id, e, kind: "mine", say: bad.map(o => tell(e, o)) }); }
+      continue;
+    }
+    const keys = alt && !qOwn ? [d.k, alt] : [keyNow];
+    if (u === null) {                                              // 這一份的長度單位沒有剛好勾一個
+      const ub = scan.units.find(x => x.cbs === d.unit);
+      if (ts === "carried") { if (!ub || syncCbState(me, ub.b) !== "own") { dropTxt(e); dropQ(); } else st.held.push({ id: f.id, e, why: "keep" }); }      // 單位是你自己正在改（換到一半）：數字先留著、提醒；不是的話，沒有單位的數字不能留
+      else if (keys.some(k => collect(k, null).wait)) st.held.push({ id: f.id, e, why: "unit" });
+      continue;
+    }
+    const got = keys.map(k => collect(k, u)), pick = got.findIndex(g => g.offers.length > 0), wait = got.some(g => g.wait);
+    if (pick < 0 || wait) {                                        // 沒有單位相同的可以帶；或有一份填了這個尺寸、但它的長度單位沒勾清楚（不知道它跟別份一不一樣）：不帶，之前帶進來的收回
+      if (ts === "carried") { dropTxt(e); dropQ(); }
+      const other = [].concat.apply([], got.map(g => g.other));
+      if (wait) st.held.push({ id: f.id, e, why: "src", say: [...new Set([].concat.apply([], got.map(g => g.waits)))] }); else if (other.length) st.held.push({ id: f.id, e, why: "other", say: [...new Set(other)] });
+      continue;
+    }
+    const offers = got[pick].offers; let qOn = false, qNote = null;
+    if (!SYNC_QKEY[d.k]) {
+      // 不會換成另一個尺寸的量法（□臀寬、□含鞋）。數字照負責人的決定互相帶（坐面最寬處＝臀寬、膝窩至腳底＝膝窩高）；量法不用猜的：
+      // 每一份的狀態是「有勾／沒勾／那一份沒有這個選項」。「有勾」是一個明確的說法；「沒勾」與「沒有這個選項」都是沒有另外註明。
+      // 幾份的數字要一樣；而且要嘛每一份都有勾、要嘛沒有任何一份有勾；還要跟你自己決定的小方框對得上——
+      // 否則一律不帶、之前帶進來的收回，並寫出每一份的狀況。這一份自己有沒有這個小方框都要查
+      const sq = o => o.x.e.dim.q, stOf = o => sq(o) ? (syncGet(o.s, sq(o)) ? "on" : "off") : "none", name = SYNC_QUAL[d.k];
+      const say = () => offers.map(o => o.tag + "「" + syncCut(o.v, 8) + "」（" + (stOf(o) === "on" ? "有勾「" + name + "」" : stOf(o) === "off" ? "沒有勾「" + name + "」" : "沒有「" + name + "」這個選項") + "）");
+      const back = () => { if (ts === "carried") { dropTxt(e); dropQ(); } };
+      if (!offers.every(o => same(e, o.v, offers[0].v))) { back(); st.diffs.push({ id: f.id, e, kind: "clash", say: offers.map(o => tell(e, o)) }); continue; }
+      const anyOn = offers.some(o => stOf(o) === "on"), allOn = offers.every(o => stOf(o) === "on");
+      if (anyOn && !allOn) {                                       // 有的有勾、有的沒勾（不一樣），或有的那一份沒有這個選項（不知道它是哪一種量法）
+        back();
+        if (offers.some(o => stOf(o) === "off")) st.diffs.push({ id: f.id, e, kind: "clash", say: say() });
+        else st.held.push({ id: f.id, e, why: "qmix", say: say() });
+        continue;
+      }
+      if (q && qOwn && !!get(q) !== allOn) {                        // 跟你自己決定的小方框對不上（你勾了，別份要每一份都有勾才算——你的勾不能替別份補上它沒說的量法；你沒勾，別份有勾的不算）
+        back(); st.held.push({ id: f.id, e, why: "qown", say: say() }); continue;
+      }
+      qOn = !!q && allOn;                                          // 每一份都有這個小方框、而且都勾了，才跟著勾
+      if (!q && allOn) qNote = say();                              // 這一份沒有這個選項：數字照帶，帶進去之後提醒來源有註明量法
+    } else if (alt) qOn = keys[pick] === alt;
+    const o = one(e, offers);
+    if (!o) { dropQ(); continue; }                                 // 其他報告之間不一樣：數字沒帶，小方框也不帶
+    if (qNote) st.held.push({ id: f.id, e, why: "qnote", say: qNote });
+    if (q && !qOwn) {                                              // 小方框跟著數字一起帶
+      const mq = syncValid(me, q);
+      if (qOn) { if (!get(q)) { put(q, true); st.n++; } if (!mq || mq.rid !== o.rid) mark(q, o.rid, "1"); }
+      else if (mq) dropCb(q, null);
+    }
+  }
+  return st;
+}
+/* 讀出同一位個案其他報告的答案（只讀它們的草稿，不改）。哪一份讀不出來就跳過那一份，不擋這一份開啟。
+   還沒打開過的報告沒有草稿，自然沒有答案可以帶。草稿每次都重新讀；記著的只有「那份模板的身分表」（只跟文件結構有關：模板指紋＋加了哪幾列） */
+const syncScanCache = new Map();
+const syncTag = r => typeof r.num === "number" && r.num < 999 ? "編號 " + r.num : syncCut(r.title, 8) || "其他報告";
+async function syncLoad(c, rid) {                                  // 回傳 { srcs: 讀得出來、有內容的, all: 個案裡其他報告的代號, bad: 這一次讀不出來的 }
+  const srcs = [], all = new Set(), bad = new Set();
+  for (const r of c.reports || []) {
+    if (r.rid === rid) continue;
+    all.add(r.rid);
+    try {
+      const dr = await DB.get("drafts", c.id + "|" + r.rid);
+      if (!dr || !dr.values) continue;
+      const ab = await DB.get("tpl", r.tplKey);                       // 模板每次都確認還在、還是同一版（記著的只是解析結果，不能拿來代替這個確認）
+      if (!ab || await sha256(ab) !== r.tplSha) { bad.add(r.rid); continue; }      // 模板庫裡已經沒有、或不是同一版：這一份讀不出來
+      const key = r.tplSha + "|" + JSON.stringify(Object.keys(dr.values).filter(k => /^A\d+$/.test(k)).sort().map(k => [k, dr.values[k]]));
+      let scan = syncScanCache.get(key);
+      if (scan === undefined) {
+        scan = syncScan((await openDocx(ab, dr.values)).model);
+        if (syncScanCache.size >= 40) syncScanCache.clear();
+        syncScanCache.set(key, scan);
+      }
+      if (scan.ents.size) srcs.push({ rid: r.rid, tag: syncTag(r), scan, values: dr.values, no: dr.no || {} });
+    } catch (e) { bad.add(r.rid); }
+  }
+  return { srcs, all, bad };
+}
+function syncTell(st) {                                            // 這一次對完做了什麼（提示用）
+  const p = [];
+  if (st.n) p.push("從其他報告帶入 " + st.n + " 格（金色外框的）");
+  if (st.upd) p.push("之前帶入的 " + st.upd + " 格跟著其他報告改了");
+  if (st.clr) p.push("之前帶入的 " + st.clr + " 格收回了（其他報告現在沒有對得上的答案）");
+  return p.join("；");
+}
+function syncCarried(me, e) {                                      // 這一格現在是不是「帶進來、還沒動過」：是就回傳記號（一般的格子要整組都沒動過才算）
+  const g = e.role || e.t === "dim" ? null : me.scan.groups.get(e.gk);
+  return !g || syncGroupState(me, g) === "carried" ? syncValid(me, e.f) : null;
+}
+/* 把草稿現在的樣子畫到畫面上：帶入的格子（金色外框、「帶入」標籤）、每張卡片下面的說明、最上面的說明 */
+function syncPaint() {
+  const sy = S.sync; if (!sy || !S.model) return;
+  const app = $("app"), scan = syncScan(S.model), me = { scan, values: S.values, no: S.no }, st = S.syncSt || { diffs: [], held: [], log: [], paused: 0 };
+  const tagOf = rid => { const s = sy.srcs.find(x => x.rid === rid); return s ? s.tag : "其他報告"; };
+  let nCar = 0;
+  for (const e of scan.ents.values()) {
+    const f = e.f, m = syncCarried(me, e); if (m) nCar++;
+    if (e.t === "cb") {
+      const el = app.querySelector('.chip[data-fid="' + f.id + '"]'); if (!el) continue;
+      const on = !!cur(f), bx = el.querySelector(".bx");
+      el.classList.toggle("on", on); if (bx) bx.textContent = on ? "■" : "□"; el.classList.toggle("syn", !!m);
+    } else if (e.t === "alt") {
+      const sel = new Set(String(cur(f) || "").split(",").filter(Boolean).map(Number));
+      app.querySelectorAll('.chip.alt[data-fid^="' + f.id + ':"]').forEach(el => { const i = +el.dataset.fid.slice(f.id.length + 1); el.classList.toggle("on", sel.has(i)); el.classList.toggle("syn", !!m && sel.has(i)); });
+    } else {
+      const sel = app.querySelector('select[data-fid="' + f.id + '"]'), v = String(cur(f) || "");
+      if (sel) {                                                   // 下拉選單（選項裡沒有的字放在「自行輸入」那一格）
+        const fr = app.querySelector('textarea[data-fid="' + f.id + ':free"]'), has = Array.from(sel.options).some(o => o.value === v && o.value !== "__free__");
+        const freeOk = !!fr && Array.from(sel.options).some(o => o.value === "__free__");
+        // 你正選在「自行輸入」、而且那一格的字就是草稿現在的值（含剛選、還沒打字，或刪空了準備重打），或你正在操作這兩個控制項：不要動它，免得輸入框在你手底下不見
+        const busy = freeOk && sel.value === "__free__" && (fr.value === v || document.activeElement === sel || document.activeElement === fr);
+        if (!busy) {
+          sel.value = !v ? "" : has ? v : freeOk ? "__free__" : "";
+          if (fr) { const fv = sel.value === "__free__" ? v : ""; if (fr.value !== fv) fr.value = fv; fr.hidden = sel.value !== "__free__"; if (!fr.hidden) grow(fr); }
+        }
+        if (fr) { fr.classList.toggle("syn", !!m && !fr.hidden); fr.classList.toggle("filled", !!v && !fr.hidden); }
+      }
+      const inp = sel || app.querySelector('textarea[data-fid="' + f.id + '"]'); if (!inp) continue;
+      if (!sel && inp.value !== v) { inp.value = v; grow(inp); }
+      inp.classList.toggle("filled", !!v); inp.classList.toggle("syn", !!m);
+      const lab = inp.previousElementSibling, tag = lab && lab.classList.contains("flab") ? lab.querySelector(".tag") : null;
+      if (tag) { if (m) { tag.textContent = "帶入：" + tagOf(m.rid); tag.hidden = false; lab.hidden = false; } else if (tag.textContent.startsWith("帶入")) tag.hidden = true; }
+    }
+  }
+  const nm = d => d.gk ? (d.gk[0] === "h" ? "這個小節" : "這一題") : d.e.t === "cb" ? "這一題" : "「" + syncName(d.e) + "」";
+  const whyHeld = x => x.why === "unit" ? "這一份的長度單位要剛好勾一個（公分或英吋），其他報告量好的才會帶進來"
+                     : x.why === "keep" ? "長度單位還沒有剛好勾一個：帶進來的數字先留著，單位勾好之後會重新對"
+                     : x.why === "qmix" ? x.say.join("、") + "：量法沒辦法確認是不是一樣，沒有帶"
+                     : x.why === "qown" ? x.say.join("、") + "：跟你在這一份選的量法對不上，沒有帶"
+                     : x.why === "qnote" ? "數字帶進來了；" + x.say.join("、") + "，這一份沒有這個選項，請自己確認"
+                     : x.why === "src" ? (x.say && x.say.length ? x.say.join("、") : "其他報告") + " 有量，但那一份的長度單位沒有勾清楚，先不帶" : x.say.join("、") + " 是用不同的單位量的，沒有帶（不換算）";
+  for (const h of app.querySelectorAll(".fhint[data-synb]")) {
+    const b = h._b; if (!b) continue;
+    const ids = new Set(b.items.map(f => f.id)), lines = [], car = new Map();
+    for (const f of b.items) {
+      const e = scan.ents.get(f.id), m = e ? syncCarried(me, e) : null; if (!m) continue;
+      const t = tagOf(m.rid); if (!car.has(t)) car.set(t, new Set());
+      if (e.t !== "cb" && e.t !== "alt") car.get(t).add(syncName(e));
+    }
+    for (const [t, names] of car) lines.push("從" + t + " 帶入" + (names.size ? "：" + [...names].join("、") : "") + "。你改了就算你的，不會再跟著變");
+    const gk = scan.bgk.get(b);                                    // 一組的提醒：這一組的每一張卡片下面都寫
+    for (const d of st.diffs) if (d.gk ? d.gk === gk : ids.has(d.id)) lines.push(d.kind === "mine" ? nm(d) + "跟" + d.say.join("、") + " 填的不一樣（你填的沒有動）"
+      : d.kind === "blind" ? nm(d) + d.say.join("、") + " 有填，但它的題目跟這一份不完全一樣，沒辦法確認，沒有帶" : nm(d) + "其他報告填的不一樣（" + d.say.join("、") + "），沒有帶");
+    for (const x of st.held) if (ids.has(x.id)) lines.push("「" + syncName(x.e) + "」：" + whyHeld(x));
+    h.textContent = lines.join("\n");
+  }
+  const note = $("sync-note");
+  if (note) {
+    const parts = [];
+    if (nCar) parts.push("這一份有 " + nCar + " 格是從這位個案的其他報告帶進來的（金色外框、下面寫「從編號…帶入」），請看一下。你改了就算你的，不會再跟著變。");
+    if (st.paused) parts.push("這位個案有 " + st.paused + " 份報告這一次讀不出來，所以這一次沒有同步；已經帶進來的內容原封不動。把填寫器關掉重開再試；還是一樣請回報。");
+    const names = k => syncCut([...new Set(st.diffs.filter(d => k(d.kind)).map(d => syncName(d.e)))].join("、"), 60);
+    if (names(k => k !== "blind")) parts.push("有幾題跟其他報告填的不一樣，沒有帶（你自己填的不會動）：" + names(k => k !== "blind"));
+    if (names(k => k === "blind")) parts.push("有幾個小節其他報告有填、但題目跟這一份不完全一樣，沒辦法確認，沒有帶：" + names(k => k === "blind"));
+    const logged = k => [...new Set(st.log.filter(x => x.k === k).map(x => syncName(x.e)))].join("、");
+    if (logged("upd")) parts.push("這一次跟著其他報告改了（之前帶入、你沒動過的）：" + syncCut(logged("upd"), 60) + "。");
+    if (logged("clr")) parts.push("這一次收回了（之前帶入、你沒動過的；其他報告現在沒有對得上的答案）：" + syncCut(logged("clr"), 60) + "。");
+    const hk = st.held.filter(x => x.why === "keep"), hq = st.held.filter(x => x.why === "qnote"), hn = st.held.filter(x => !/^(?:keep|qnote)$/.test(x.why));
+    if (hn.length) parts.push("有 " + hn.length + " 個身體尺寸其他報告有量、但沒有帶：" + [...new Set(hn.map(whyHeld))].join("；") + "。");
+    if (hk.length) parts.push("有 " + hk.length + " 個帶進來的身體尺寸先留著沒動：這一份的長度單位要剛好勾一個（公分或英吋），勾好之後會重新對。");
+    if (hq.length) parts.push("有 " + hq.length + " 個帶進來的身體尺寸請自己確認量法（" + syncCut([...new Set(hq.map(x => syncName(x.e)))].join("、"), 40) + "）：那一格下面有寫。");
+    note.textContent = parts.join("\n"); note.hidden = !parts.length;
+  }
+}
+function syncLive(pre) {                                           // 你在這一份改勾了長度單位或量法：身體尺寸重新對一次。pre＝改勾的那一下先收回的那一格（帶進來的數字）
+  const sy = S.sync; if (!sy || !S.model) return;
+  const st = syncApply(S.model, S.values, S.no, sy.srcs, sy);
+  if (pre && !syncValid({ scan: syncScan(S.model), values: S.values, no: S.no }, pre.f)) { st.clr++; st.log.push({ k: "clr", e: pre }); }      // 收回之後沒有再帶進別的：算收回一格
+  st.diffs = st.diffs.filter(d => !(S.syncSeen && S.syncSeen.has(d.gk || d.id)));      // 這一次開著的期間你已經處理過的提醒不再叫回來
+  S.syncSt = st; syncPaint();
+  if (st.dirty || pre) save();
+  if (st.n || st.upd || st.clr) { seatLive(null); toast(syncTell(st)); }      // 身體尺寸變了：座椅尺寸跟著重算（v14）
+}
+function syncMine(b) {                                             // 你動了這一組的任何一格：整組算你的（帶進來的留著、不再跟著變；所屬的方框已經取消的填空、框選收回）
+  const scan = syncScan(S.model), me = { scan, values: S.values, no: S.no }, g = scan.groups.get(scan.bgk.get(b));
+  if (!g || syncGroupState(me, g) !== "own") return;
+  let ch = false, far = false;
+  for (const e of g.ents) {
+    const f = e.f; if (!syncMarkOf(S.no, f.id)) continue;
+    if (e.t !== "cb" && e.owner && !cur(e.owner)) { if (String(f.orig == null ? "" : f.orig) === "") delete S.values[f.id]; else S.values[f.id] = ""; delete S.no[f.id]; }
+    else { S.no[f.id] = 1; if (e.b !== b) far = true; }
+    ch = true;
+  }
+  if (ch) save();
+  if (far) toast(g.guard ? "這個小節其他幾題是之前帶進來的，現在都算你的了，請一起看一下" : "這一題其他幾行是之前帶進來的，現在都算你的了，請一起看一下");
+}
+function syncLock(e) {                                             // 你自己填了這個尺寸：旁邊帶進來的量法小方框、帶進來的長度單位都改成算你的（之後不會被別份改掉這個數字的意思）
+  if (String(cur(e.f) || "").trim() === "") return;
+  let ch = false;
+  for (const c of [e.dim.q].concat(Array.isArray(e.dim.unit) ? e.dim.unit : [])) if (c && syncMarkOf(S.no, c.id)) { S.no[c.id] = 1; ch = true; }
+  if (ch) save();
+}
+function syncDecor(c, b) {                                         // 卡片畫好之後：加一行說明、掛上連動。要排在座椅尺寸的連動之前（先對好身體尺寸，座椅尺寸才算得對）
+  const sy = S.sync; if (!sy || !S.model) return;
+  const scan = syncScan(S.model), mine = b.items.filter(f => scan.ents.has(f.id) || scan.live.has(f.id)); if (!mine.length) return;
+  const hint = mk("div", "fhint synh"); hint.dataset.synb = "1"; hint._b = b; c.appendChild(hint);
+  const gk = scan.bgk.get(b);
+  // 你動了哪裡，那裡的提醒就收掉（一組的提醒是整組一起；身體尺寸是一格一格）
+  const touched = (id, soft) => {                                   // soft＝只先收掉畫面上的，不記成「處理過」（接著會重對，由重對的結果決定要不要再提醒）
+    const st = S.syncSt; if (!st) return;
+    const hit = d => d.gk ? d.gk === gk : d.id === id;
+    if (!soft) for (const d of st.diffs) if (hit(d) && S.syncSeen) S.syncSeen.add(d.gk || d.id);
+    st.diffs = st.diffs.filter(d => !hit(d)); st.held = st.held.filter(x => x.id !== id);
+  };
+  // 維護時注意：這裡靠「格子自己的處理（當場把新的值存進草稿）先跑、這一段後跑」，跟座墊提醒（v17）一樣
+  c.querySelectorAll(".chip[data-fid]").forEach(el => el.addEventListener("click", () => {
+    const fid = String(el.dataset.fid || ""), alt = el.classList.contains("alt"), id = alt ? fid.slice(0, fid.lastIndexOf(":")) : fid;
+    const de = scan.qdim.get(fid); let pre = null;
+    touched(id); if (de) touched(de.f.id, true);                     // 量法小方框的提醒掛在它管的那一格尺寸上
+    if (de && syncValid({ scan, values: S.values, no: S.no }, de.f)) {      // 你改勾了量法小方框，而那一格的數字是帶進來的
+      if (SYNC_QKEY[de.dim.k]) { if (String(de.f.orig == null ? "" : de.f.orig) === "") delete S.values[de.f.id]; else S.values[de.f.id] = ""; delete S.no[de.f.id]; pre = de; }      // 會換成另一個尺寸的：數字的意思變了，先收回，再照新的量法重對
+      else { S.no[de.f.id] = 1; syncLock(de); }                       // □臀寬、□含鞋：你替這個數字做了決定，數字就算你的（連同帶進來的長度單位），不再跟著別份變
+      save();
+    }
+    syncMine(b);
+    if (scan.live.has(fid)) syncLive(pre); else syncPaint();
+  }));
+  for (const f of gk ? b.items : mine) {                           // 屬於某一組的卡片：連不在同步範圍裡的填空也掛（你填了它，整組就算你的，金色外框要當場拿掉）
+    if (f.type !== "txt") continue;
+    const e = scan.ents.get(f.id), on = () => { touched(f.id); if (e && e.t === "dim") syncLock(e); else syncMine(b); syncPaint(); };
+    const inp = c.querySelector('textarea[data-fid="' + f.id + '"]'), sel = c.querySelector('select[data-fid="' + f.id + '"]'), fr = c.querySelector('textarea[data-fid="' + f.id + ':free"]');
+    if (inp) inp.addEventListener("input", on);
+    if (sel) sel.addEventListener("change", on);                     // 下拉選單（壓傷的分級）
+    if (fr) fr.addEventListener("input", on);
+  }
+}
+
 /* ── 報告：加入、開啟、匯出 ─────────────────────────────── */
 $("btn-add-rep").onclick = async () => {
   const idx = tplSorted((await tplIndex()).filter(t => t.kind === "docx"));
@@ -5086,9 +5729,12 @@ function outName(c, r, ext) { return (tplStem(r.tplKey) || safeName(r.title) || 
 async function openReport(rid) {
   const cid = C.id, o = await loadReport(cid, rid);
   if (!C || C.id !== cid) return;                 // 載入途中已經切到別的個案：這份不開
+  let sync = null;                                // 同一位個案其他報告填過的相同題目（v18）：讀不到就算了，不擋這一份開啟
+  try { if (syncScan(o.model).ents.size) sync = await syncLoad(o.c, rid); } catch (e) { sync = null; }
+  if (!C || C.id !== cid) return;
   S.sha = o.r.tplSha;
   await startEditor({ mode: "case", ab: o.ab, name: o.r.title, title: o.r.title, values: o.values, auto: o.auto, no: o.no, caseId: cid, rid,
-                      outName: outName(o.c, o.r, "docx") });
+                      outName: outName(o.c, o.r, "docx"), sync });
   try {                                          // 清掉沒有被任何題目用到的照片（例如加到一半 App 被關掉留下的）
     const used = new Set(), pre = cid + "|" + rid + "|ph_"; let odd = false;
     for (const f of S.model.fields) if (f.type === "ph") { const v = phParse(S.values[f.id]); if (v.bad) odd = true; for (const id of v.all) used.add(cid + "|" + rid + "|" + id); }
