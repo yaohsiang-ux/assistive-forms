@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-K67BpSgrQF84pTeZTfE+1ZLB+iGbfBaIEw6lW6/DTAg=' 'sha256-1h9/eA4y9ol9SsOnET60HzcpZUHLvLbf7oZMepi59Hk='; style-src 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; manifest-src 'self'; connect-src 'self' https://*.ts.net:*; worker-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-YgWm95XkWfKQYcuXo0jngyl9rVnOol/9Au8psLFvZ98=' 'sha256-2UfbbljFAR3bVqk4stsEBo7sKXeSiX18XMcgeIcj0lU='; style-src 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; manifest-src 'self'; connect-src 'self' https://*.ts.net:*; worker-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <title>輔具報告填寫器</title>
 <link rel="manifest" href="manifest.webmanifest">
@@ -67,6 +67,10 @@ button,input,select,textarea{font:inherit;color:inherit}
   display:block;width:100%;padding:10px 11px;border:1px solid var(--line);border-radius:10px;background:var(--bg)}
 .frm .inline{display:flex;gap:8px;align-items:center}
 .frm .inline input{flex:1;min-width:0}
+.frm label.btn{font-size:inherit;color:inherit;margin:8px 0}
+.frm input.imp{background:color-mix(in srgb,var(--gold) 22%,var(--bg));border-color:var(--gold)}
+.frm .chips.imp{outline:2px solid var(--gold);outline-offset:4px;border-radius:12px}
+#b-imp .note div+div{margin-top:5px}
 .chips{display:flex;flex-wrap:wrap;gap:7px}
 .chip{border:1.5px solid var(--line);background:var(--chip);border-radius:999px;
   padding:9px 14px;font-size:14.5px;cursor:pointer;user-select:none;-webkit-user-select:none;line-height:1.2}
@@ -231,6 +235,15 @@ footer .st{flex:1;font-size:12px;color:var(--muted);line-height:1.35;min-width:0
 <div class="view frm" id="v-basic" hidden>
   <div class="top"><button class="back" id="basic-back">‹ 返回</button><div class="title">基本資料</div></div>
   <p class="sub">填一次，這個個案的每一份報告都會自動帶入（帶入後在報告裡還可以改）。</p>
+  <div class="box" id="b-imp">
+    <div class="t">從衛福部網頁檔帶入</div>
+    <div class="s">衛福部輔具系統「評估報告上傳」那一頁存下來的網頁檔（.html）。選了就把下面對得到的欄位填好，你核對後按最下面的「儲存」才算數。檔案只在這支手機裡讀，不會傳到任何地方。</div>
+    <label class="btn wide">選擇網頁檔（.html）
+      <input type="file" id="b-html" class="vh" accept=".html,.htm,text/html">
+    </label>
+    <div class="s">按了沒反應、或檔案是灰的選不到，用這個：<input type="file" id="b-html2"></div>
+    <div class="note" id="b-imp-msg" hidden></div>
+  </div>
   <label>1. 姓名</label><input type="text" id="b-name" autocomplete="off">
   <label>2. 身分證字號</label><input type="text" id="b-idno" autocomplete="off" autocapitalize="characters">
   <label>3. 生日（民國）</label>
@@ -361,7 +374,7 @@ footer .st{flex:1;font-size:12px;color:var(--muted);line-height:1.35;min-width:0
          每次匯出都從原檔重新建一份再寫，不沿用上一次改過的內容。
          有附照片時，另外只「新增」照片檔並在關聯表、類型表各加一行，原有的檔案一個位元組都不動。
    ══════════════════════════════════════════════════════════ */
-const VERSION = "v14";
+const VERSION = "v15";
 const NS_W   = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const NS_W14 = "http://schemas.microsoft.com/office/word/2010/wordml";
 const NS_MC  = "http://schemas.openxmlformats.org/markup-compatibility/2006";
@@ -3978,6 +3991,7 @@ function chipSet(box, opts, get, set, multi) {
 let basicIsNew = false;
 function editBasic(isNew) {
   basicIsNew = isNew;
+  hbReset(); hbClear();
   const b = C.basic;
   for (const [id, k] of [["b-name", "name"], ["b-idno", "idno"], ["b-by", "by"], ["b-bm", "bm"], ["b-bd", "bd"], ["b-cname", "cname"],
                          ["b-rel", "rel"], ["b-phone", "phone"], ["b-house", "house"], ["b-live", "live"], ["b-mail", "mailAddr"], ["b-catother", "catOther"]])
@@ -3995,6 +4009,7 @@ function editBasic(isNew) {
 $("btn-edit-basic").onclick = () => editBasic(false);
 $("basic-back").onclick = () => { if (basicIsNew) goHome(); else openCase(C.id); };
 $("basic-save").onclick = async () => {
+  hbSeq++;                                              // 開始儲存：還沒讀完的網頁檔作廢，不會在存到一半時改表單
   const g = id => $(id).value.trim();
   C.basic = { name: g("b-name"), idno: g("b-idno").toUpperCase(), by: g("b-by"), bm: g("b-bm"), bd: g("b-bd"), cname: g("b-cname"), rel: g("b-rel"),
               phone: g("b-phone"), house: g("b-house"), liveSame: B.liveSame, live: g("b-live"), mail: B.mail, mailAddr: g("b-mail"),
@@ -4004,6 +4019,393 @@ $("basic-save").onclick = async () => {
   catch (e) { toast("沒存成功：" + (e.message || e), true); return; }
   openCase(C.id);
 };
+
+/* ── 基本資料：從衛福部網頁檔帶入（v15） ────────────────────
+   衛福部輔具系統「評估報告上傳」那一頁存下來的網頁檔（.html）。
+   · 只在這支手機裡讀：用瀏覽器內建的解析器讀成一份「不會動的文件」，不放進畫面、不傳到任何地方
+   · 認不出來就不帶：要剛好一格姓名（cname）、一格身分證字號（id_no），而且兩格都有值，才算是那一頁
+   · 帶進來的只是填到表單上：按「儲存」才算數，按「返回」就當沒發生
+   · 是不是同一個人，跟三個基準比：表單上現在的、這個個案存著的、這一頁上一次帶入的。
+     身分證字號不同就是另一個人；那個基準沒有身分證字號時才看姓名
+   · 同一個人：網頁檔裡沒有（或是空的）的項目不動；有的就換成網頁檔的，並列出哪幾項原本有別的內容
+   · 另一個人：這個個案已經有報告 → 不帶，請另開新個案；還沒有報告 → 先問，確定了就整份換掉，
+     網頁檔裡沒有或看不懂的項目清空，不留前一個人的（確認過之後，這一頁就不再拿存著的舊身分來比）
+   · 三個基準都沒有姓名與身分證字號（不知道是誰的）：已經有報告 → 不帶，請先填上姓名或身分證字號；
+     還沒有報告、表單卻已經填了別的 → 先問，確定了一樣整份換掉；表單全空 → 直接帶入
+   讀法照 Mac 的 fill_basic_from_html.py（兩種版型都認）。跟它不一樣的地方（寧可不帶，也不帶錯；每一條都有測試）：
+   · 地址三格：網頁上有輸入欄而且是空的 → 當成空的（Mac 那支會改讀旁邊表格的字，那裡可能只是說明文字）
+   · 比對地址是不是同一個：開頭的數字要後面緊接縣市名稱才當成郵遞區號拿掉（Mac 那支看到開頭三到六碼數字就拿掉，
+     「123巷1號」和「456巷1號」會被當成同一個地址）
+   · 同一個名稱出現好幾格、值又不一樣（或同一個標題右邊的字不只一種）→ 那一項不帶；地址有一格這樣，三個地址都不帶
+   · 有沒有證明：is_disabled 要剛好是認得的說法才算（Mac 那支看到「有」字就當成有，「沒有」「未領有」也會變成有）；
+     輸入欄與表格裡的「有證明／無證明」說法相反 → 不帶；這兩個來源都沒說，才看舊制那幾格（_crip），要每一格都是 N 才算「無」
+   · 沒有證明卻又有類別或程度 → 互相矛盾，三項都不帶；確定沒有證明 → 表單上舊的類別與程度一起清掉
+   · 類別寫數字：整串只有 1～8（可帶「第…類」）與分隔符號才認（Mac 那支會從任何字裡抽數字）
+   · 類別寫中文：用法規的全名認（Mac 那支第三類的名稱跟法規全名對不上，會漏掉第三類）；
+     認完還剩下的字不帶，但會講出來
+   · 程度：只認四個固定字樣（Mac 那支原字照填）；輸入欄、表格文字、下拉選單三邊說法不只一種 → 不帶
+   · 類別：輸入欄與表格文字兩邊的字不一樣時，兩邊認出來的類別要相同才帶；表格有字卻認不出類別 → 不帶
+   · 電話照 Mac 那支的順序：聯絡人手機 → 聯絡人電話 → 住家電話，取第一個有值的；三支裡有同名好幾格值不同的 → 不帶
+   · 需要互相核對的是「主要來源」（輸入欄、表格文字、程度的下拉）；舊制那幾格（_crip）與 body_function 只在主要來源都沒寫時當後備，
+     不拿來核對（真的檔案裡，有證明的人 _crip 也常常全是 N、body_function 常常一格都沒勾）
+   · 生日：要是真的有這一天、而且不在未來才帶
+   · 編碼：先用嚴格的 UTF-8 讀；讀不過，只有檔案最前面 4096 個位元組裡找得到真正的 <meta> 宣告、而且宣告的是 Big5 才收；
+     其餘一律不收（Mac 那支讀不懂的字直接丟掉）
+   · 數字與空白的認法：只多認全形數字；其他語系的數字、少見的空白字元不保證跟 Mac 那支一樣 */
+const HB_MAX = 5 * 1024 * 1024;
+const HB_WAIT = 20000;                                  // 讀檔最多等這麼久（毫秒）；超過就放棄，免得「儲存」一直按不了
+const HB_CAT = [[1, ["神經系統構造及精神、心智功能"]], [2, ["眼、耳及相關構造與感官功能及疼痛", "眼、耳及相關構造與感官功能"]],
+                [3, ["涉及聲音與言語構造及其功能", "涉及聲音和言語功能"]], [4, ["循環、造血、免疫與呼吸系統構造及其功能"]],
+                [5, ["消化、新陳代謝與內分泌系統相關構造及其功能"]], [6, ["泌尿與生殖系統相關構造及其功能"]],
+                [7, ["神經、肌肉、骨骼之移動相關構造及其功能"]], [8, ["皮膚與相關構造及其功能"]]];      // 每一類：法規全名在前，Mac 那支用的寫法在後
+const HB_LV = new Map([["1", "輕度"], ["2", "中度"], ["3", "重度"], ["4", "極重度"]]);
+const HB_YES = /^(?:有|是|領有|已領有|有證明|領有證明|有身心障礙證明|領有身心障礙證明)$/;
+const HB_NO = /^(?:無|否|沒有|未領|未領有|無證明|沒有證明|未領有證明|無身心障礙證明|沒有身心障礙證明|未領有身心障礙證明)$/;
+const HB_WSC = "[\\t\\n\\x0b\\f\\r\\x1c-\\x1f \\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]+";
+const HB_STRIP = new RegExp("^" + HB_WSC + "|" + HB_WSC + "$", "g");
+const HB_NUMS = /^(?:第?\s*[1-8]\s*類?)(?:\s*[,，、;；\/\s]\s*(?:第?\s*[1-8]\s*類?))*\s*[,，、;；\/]?$/;
+const HB_ITEMS = ["生日", "聯絡人姓名", "與個案關係", "聯絡電話", "戶籍地址", "居住（修繕）地址", "聯絡（公文寄送）地址", "是否領有身心障礙證明", "身心障礙類別", "身心障礙程度分級"];
+const hbStrip = s => String(s == null ? "" : s).replace(HB_STRIP, "");
+const hbAscii = s => s.replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xfee0));     // 全形數字先換成半形再比
+const hbAttr = el => el ? hbStrip(el.getAttribute("value")) : "";
+function hbText(el) {                                   // 這一格裡的字（每一小段去頭尾空白後接起來；程式與樣式的內容不算）
+  const w = el.ownerDocument.createTreeWalker(el, NodeFilter.SHOW_TEXT); let s = "", n;
+  while ((n = w.nextNode())) { const p = n.parentNode ? n.parentNode.nodeName : ""; if (p === "SCRIPT" || p === "STYLE" || p === "TEMPLATE") continue; s += hbStrip(n.nodeValue); }
+  return s;
+}
+const HB_ZIP = /^\d{3,6}[\s\-]?(?=(?:[臺台]北|新北|桃園|[臺台]中|[臺台]南|高雄|基隆|新竹|嘉義|苗栗|彰化|南投|雲林|屏東|宜蘭|花蓮|[臺台]東|澎湖|金門|連江)[市縣])/;
+function hbAddrNorm(s) {                                // 地址比對用：拿掉前面的郵遞區號與空白。後面緊接縣市名稱的數字才算郵遞區號（「123巷1號」這種開頭的數字不能拿掉）
+  s = hbStrip(s); const m = HB_ZIP.exec(hbAscii(s)); if (m) s = s.slice(m[0].length);
+  return s.replace(/[ 　]/g, "");
+}
+function hbNames(s) {                                   // 類別的中文名稱：got＝認得的類別；rest＝認完、拿掉分隔符號之後還剩下的字
+  let rest = s; const got = [];
+  for (const [v, names] of HB_CAT) for (const k of names) if (rest.includes(k)) { if (!got.includes(v)) got.push(v); rest = rest.split(k).join(""); }
+  return { got, rest: rest.replace(/[、,，;；\/\s　]/g, "") };
+}
+/* 回傳讀到的值；odd 裡是「看不懂、不帶」的項目（同名好幾格值不同、兩種說法互相矛盾…） */
+function hbParse(doc) {
+  const odd = {}, clash = new Set();
+  const all = name => [...doc.querySelectorAll('input[name="' + name + '"]')];
+  const one = (els, key) => {                           // 好幾格而且值不一樣 → 記下來、當成沒有
+    if (!els.length) return "";
+    if (new Set(els.map(hbAttr)).size > 1) { clash.add(key); return ""; }
+    return hbAttr(els[0]);
+  };
+  const inp = name => one(all(name), name);
+  const tds = [...doc.querySelectorAll("td")], tdText = tds.map(hbText);
+  const tdVal = label => {                              // 整格的字剛好是這個標題的那一格 → 它右邊那一格的字
+    const vs = [];
+    for (let i = 0; i < tds.length; i++) if (tdText[i] === label) { let nx = tds[i].nextElementSibling; while (nx && nx.nodeName !== "TD") nx = nx.nextElementSibling; if (nx) vs.push(hbText(nx)); }
+    if (new Set(vs).size > 1) { clash.add(label); return ""; }
+    return vs.length ? vs[0] : "";
+  };
+  const addr = (key, label) => {                       // 同名的輸入欄，加上同一個 id 而且是輸入欄（或帶 value 屬性）的元素；一格都沒有才讀表格的字
+    const els = all(key);
+    for (const e of doc.querySelectorAll('[id="' + key + '"]')) if (!els.includes(e) && (e.nodeName === "INPUT" || e.hasAttribute("value"))) els.push(e);
+    return els.length ? one(els, key) : tdVal(label);
+  };
+  let house = addr("address", "戶籍地址"), con = addr("con_addr", "聯絡地址"), live = addr("live_addr", "居住地址");
+  if (["address", "con_addr", "live_addr", "戶籍地址", "聯絡地址", "居住地址"].some(k => clash.has(k))) { odd.addr = true; house = con = live = ""; }
+
+  const isd = inp("is_disabled").replace(/[\s　。．.，,：:；;（）()]/g, ""); let cert = null;
+  {                                                     // 輸入欄（is_disabled）與表格裡的「有證明／無證明」一起看；兩邊說法相反、或看不懂 → 不帶
+    let yes = tdText.includes("有證明"), no = tdText.includes("無證明");
+    if (clash.has("is_disabled")) odd.cert = true;
+    else if (isd) { if (HB_YES.test(isd)) yes = true; else if (HB_NO.test(isd)) no = true; else odd.cert = true; }      // 不是認得的說法 → 看不懂
+    if (yes && no) odd.cert = true;
+    if (!odd.cert) {
+      if (yes) cert = true; else if (no) cert = false;
+      else {                                            // 兩個來源都沒說，才看舊制那幾格（_crip）：每一格都是 N 才算「無」；有 Y 或別的值 → 不知道，不猜
+        const crip = [...doc.querySelectorAll("input")].filter(e => /_crip$/.test(e.getAttribute("name") || ""));
+        if (crip.length && crip.every(e => e.getAttribute("value") === "N")) cert = false;
+      }
+    }
+  }
+
+  const dtype = inp("disabled_type"); let dlevel = inp("disabled_level"), other = "";
+  const cats = new Set(), rests = new Set(), nc = tdVal("新制障礙類別");      // 類別的兩個主要來源：輸入欄（disabled_type）、表格「新制障礙類別」右邊的字
+  if (clash.has("disabled_type") || clash.has("新制障礙類別")) odd.cats = true;
+  else {
+    const read = v => {                                 // 一串字 → { got: 認得的類別（由小到大）, rest: 認完還剩下的字 }
+      const a = hbAscii(v); if (HB_NUMS.test(a)) return { got: [...new Set(a.match(/[1-8]/g).map(Number))].sort((x, y) => x - y), rest: "" };
+      const r = hbNames(v); return { got: r.got.slice().sort((x, y) => x - y), rest: r.rest };
+    };
+    if (dtype) {
+      const d = read(dtype); d.got.forEach(v => cats.add(v));
+      if (d.got.length) { if (d.rest) rests.add(d.rest); } else other = dtype;      // 一類都不認得 → 原字放到「其他」（跟 Mac 那支一樣）
+      if (nc && nc !== dtype) {                         // 表格也寫了、而且字不一樣：兩邊認出來的類別要相同，否則不帶
+        const t = read(nc);
+        if (!t.got.length || t.got.join() !== d.got.join()) odd.cats = true;      // 表格的字認不出類別（例如兩邊是不同的「其他」文字）也算對不起來
+        else if (t.rest) rests.add(t.rest);
+      }
+    } else if (nc) {
+      const t = read(nc);
+      if (!t.got.length) odd.cats = true; else { t.got.forEach(v => cats.add(v)); if (t.rest) rests.add(t.rest); }
+    }
+    if (!odd.cats && !dtype && !cats.size) for (let i = 1; i <= 8; i++) for (const el of doc.querySelectorAll('input[name="body_function' + i + '"]'))
+      if (el.hasAttribute("checked") && el.getAttribute("value") === "1") cats.add(i);      // 兩個主要來源都沒寫，才看 body_function
+  }
+  const catRest = [...rests].join("、");
+  {                                                     // 程度：輸入欄、表格「障礙等級」右邊的字、_level 下拉全部收進來比；說法不只一種、或有不認得的字 → 不帶
+    const cand = new Set(); let unk = clash.has("disabled_level");
+    if (dlevel) { if (HB_LV.has(dlevel)) cand.add(HB_LV.get(dlevel)); else if (LEVELS.includes(dlevel)) cand.add(dlevel); else unk = true; }
+    const tl = tdVal("障礙等級");
+    if (clash.has("障礙等級")) unk = true; else if (tl) { if (LEVELS.includes(tl)) cand.add(tl); else unk = true; }
+    for (const el of doc.querySelectorAll("select")) if ((el.getAttribute("name") || "").includes("_level"))
+      for (const o of el.querySelectorAll("option[selected]")) { const ov = hbStrip(o.getAttribute("value")); if (HB_LV.has(ov)) cand.add(HB_LV.get(ov)); else if (ov) unk = true; }
+    if (unk || cand.size > 1) { odd.level = true; dlevel = ""; } else dlevel = cand.size ? [...cand][0] : "";
+  }
+  const birthday = inp("birthday"), cname = inp("comm_cname"), rel = inp("comm_rel"), tel = ["comm_mobile", "comm_telno", "home_telno"].map(inp);
+  if (clash.has("birthday")) odd.birthday = true;
+  if (clash.has("comm_cname")) odd.cname = true;
+  if (clash.has("comm_rel")) odd.rel = true;
+  if (["comm_mobile", "comm_telno", "home_telno"].some(k => clash.has(k))) odd.phone = true;
+  return { name: inp("cname"), idno: inp("id_no"), birthday, house, con, live, cert,
+           cats: odd.cats ? [] : [...cats].sort((a, b) => a - b), catOther: odd.cats ? "" : other, catRest: odd.cats ? "" : catRest, level: dlevel,
+           cname, rel, phone: odd.phone ? "" : (tel[0] || tel[1] || tel[2]), odd };
+}
+const HB_EMPTY = { name: "", idno: "", by: "", bm: "", bd: "", cname: "", rel: "", phone: "", house: "", liveSame: false, live: "", mail: "", mailAddr: "", cert: null, cats: [], catOther: "", level: "" };
+/* 網頁檔讀到的 → 表單的寫法。o 裡只放「網頁檔有、而且看得懂」的；miss＝網頁檔裡沒有或是空的；bad＝有但看不懂；notes＝要另外講的話 */
+function hbToBasic(h) {
+  const o = {}, miss = [], bad = [], notes = [], odd = h.odd || {};
+  const txt = (k, v, lab, isOdd) => { if (isOdd) bad.push(lab); else if (v) o[k] = v; else miss.push(lab); };
+  txt("name", h.name, "姓名"); txt("idno", h.idno.toUpperCase(), "身分證字號");
+  const m = /^(\d{3})(\d{2})(\d{2})$/.exec(h.birthday); let okB = false;
+  if (m && !odd.birthday) {                              // 要是真的有這一天、而且不在未來（用手機當地的日期比）
+    const y = +m[1], mo = +m[2], d = +m[3], dt = new Date(Date.UTC(y + 1911, mo - 1, d)), now = new Date();
+    okB = y >= 1 && dt.getUTCFullYear() === y + 1911 && dt.getUTCMonth() === mo - 1 && dt.getUTCDate() === d &&
+          (y + 1911) * 10000 + mo * 100 + d <= now.getFullYear() * 10000 + (now.getMonth() + 1) * 100 + now.getDate();
+    if (okB) { o.by = String(y); o.bm = String(mo); o.bd = String(d); }
+  }
+  if (!okB) (h.birthday || odd.birthday ? bad : miss).push("生日");
+  txt("cname", h.cname, "聯絡人姓名", odd.cname); txt("rel", h.rel, "與個案關係", odd.rel); txt("phone", h.phone, "聯絡電話", odd.phone);
+  txt("house", h.house, "戶籍地址", odd.addr);
+  const hn = hbAddrNorm(h.house), ln = hbAddrNorm(h.live), cn = hbAddrNorm(h.con);
+  if (odd.addr) bad.push("居住（修繕）地址", "聯絡（公文寄送）地址");
+  else {
+    if (h.live) { o.liveSame = ln !== "" && ln === hn; o.live = o.liveSame ? "" : h.live; } else miss.push("居住（修繕）地址");
+    if (h.con) { o.mail = (cn !== "" && cn === hn) ? "house" : (cn !== "" && cn === ln) ? "live" : ""; o.mailAddr = o.mail ? "" : h.con; } else miss.push("聯絡（公文寄送）地址");
+  }
+  // 證明、類別、程度三項要當成一組看
+  const hasCat = h.cats.length || h.catOther, lvKnown = LEVELS.includes(h.level);
+  if (h.cert === false && !odd.cert && (hasCat || h.level || odd.cats || odd.level)) {
+    bad.push("是否領有身心障礙證明", "身心障礙類別", "身心障礙程度分級");
+    notes.push("網頁檔寫的是沒有證明，卻又有類別或程度（或那兩項看不懂），互相矛盾，所以這三項都沒有帶入。");
+  } else {
+    const none = h.cert === false && !odd.cert;          // 確定沒有證明：類別與程度就是空的（表單上若留著舊的要清掉）
+    if (odd.cert) bad.push("是否領有身心障礙證明"); else if (h.cert !== null) o.cert = h.cert; else miss.push("是否領有身心障礙證明");
+    if (odd.cats) bad.push("身心障礙類別");
+    else if (hasCat) { o.cats = h.cats.slice(); o.catOther = h.catOther; }
+    else if (none) { o.cats = []; o.catOther = ""; } else miss.push("身心障礙類別");
+    if (h.catRest && !odd.cats) notes.push("身心障礙類別：網頁檔裡還有認不得的字「" + h.catRest + "」，沒有帶入，請自己確認。");
+    if (odd.level) bad.push("身心障礙程度分級");
+    else if (lvKnown) o.level = h.level;
+    else if (h.level) bad.push("身心障礙程度分級");
+    else if (none) o.level = ""; else miss.push("身心障礙程度分級");
+  }
+  return { o, miss, bad, notes };
+}
+function hbRepaint() {
+  const ls = $("b-livesame"); ls.classList.toggle("on", B.liveSame); ls.querySelector(".bx").textContent = B.liveSame ? "■" : "□";
+  for (const id of ["b-mailsel", "b-cert", "b-cats", "b-level"]) $(id).querySelectorAll(".chip").forEach(x => { if (x._paint) x._paint(); });
+}
+/* 把 o 填到表單上（還沒存）。回傳：filled＝原本空著、這次填上；changed＝原本有別的內容、換掉了；cleared＝原本有內容、這次清空；
+   linked＝網頁檔沒有這一項、勾選也沒動，但因為勾的是「同…地」，實際的地址跟著變了 */
+function hbApply(o) {
+  const filled = [], changed = [], cleared = [], linked = [], linkedLabs = [], marked = new Set(), g = id => $(id).value.trim();
+  const effL = () => B.liveSame ? g("b-house") : g("b-live");                      // 居住、聯絡「實際上」是哪個地址
+  const effM = () => B.mail === "house" ? g("b-house") : B.mail === "live" ? effL() : g("b-mail");
+  const l0 = effL(), m0 = effM();
+  const mark = (lab, had, empty, els) => {
+    if (!had && empty) return;
+    (empty ? cleared : had ? changed : filled).push(lab);
+    els.forEach(e => { const on = e.nodeName !== "INPUT" || !!e.value; e.classList.toggle("imp", on); if (on) marked.add(e); });      // 清成空白的輸入欄不標（上一次留下的標記也拿掉）
+  };
+  const text = (k, id, lab) => {
+    if (o[k] === undefined) return;
+    const el = $(id), old = el.value.trim();
+    if ((k === "idno" ? old.toUpperCase() : old) === o[k]) return;
+    el.value = o[k]; mark(lab, !!old, !o[k], [el]);
+  };
+  text("name", "b-name", "姓名"); text("idno", "b-idno", "身分證字號");
+  if (o.by !== undefined) {
+    const ids = ["b-by", "b-bm", "b-bd"], nv = [o.by, o.bm, o.bd], ov = ids.map(g);
+    const same = ov.every((v, i) => (v === "" && nv[i] === "") || (v !== "" && nv[i] !== "" && +v === +nv[i]));
+    if (!same) { ids.forEach((id, i) => { $(id).value = nv[i]; }); mark("生日", ov.some(Boolean), !nv.some(Boolean), ids.map($)); }
+  }
+  text("cname", "b-cname", "聯絡人姓名"); text("rel", "b-rel", "與個案關係"); text("phone", "b-phone", "聯絡電話"); text("house", "b-house", "戶籍地址");
+  const liveRow = $("b-livesame").parentNode, mailRow = $("b-mailsel"); let done = false;
+  if (o.liveSame !== undefined) {
+    const old = g("b-live");
+    if (B.liveSame !== o.liveSame || old !== o.live) { const had = B.liveSame || !!old; B.liveSame = o.liveSame; $("b-live").value = o.live; mark("居住（修繕）地址", had, !o.liveSame && !o.live, [liveRow, $("b-live")]); done = true; }
+  }
+  if (!done && effL() !== l0) {                           // 勾選與字都沒動，但實際的地址變了（勾的是同戶籍地、戶籍換了）
+    liveRow.classList.add("imp"); marked.add(liveRow);
+    if (o.liveSame !== undefined) changed.push("居住（修繕）地址"); else { linked.push("居住（修繕）地址（同戶籍地）"); linkedLabs.push("居住（修繕）地址"); }
+  }
+  done = false;
+  if (o.mail !== undefined) {
+    const old = g("b-mail");
+    if (B.mail !== o.mail || old !== o.mailAddr) { const had = !!B.mail || !!old; B.mail = o.mail; $("b-mail").value = o.mailAddr; mark("聯絡（公文寄送）地址", had, !o.mail && !o.mailAddr, [mailRow, $("b-mail")]); done = true; }
+  }
+  if (!done && effM() !== m0) {
+    mailRow.classList.add("imp"); marked.add(mailRow);
+    if (o.mail !== undefined) changed.push("聯絡（公文寄送）地址");
+    else { linked.push("聯絡（公文寄送）地址（" + (B.mail === "house" ? "同戶籍地" : "同居住（修繕）地") + "）"); linkedLabs.push("聯絡（公文寄送）地址"); }
+  }
+  if (o.cert !== undefined && B.cert !== o.cert) { const had = B.cert !== null; B.cert = o.cert; mark("是否領有身心障礙證明", had, o.cert === null, [$("b-cert")]); }
+  if (o.cats !== undefined) {
+    const oc = B.cats.slice().sort((a, b) => a - b), old = g("b-catother");
+    if (oc.join() !== o.cats.join() || old !== o.catOther) { const had = !!oc.length || !!old; B.cats = o.cats.slice(); $("b-catother").value = o.catOther; mark("身心障礙類別", had, !o.cats.length && !o.catOther, [$("b-cats"), $("b-catother")]); }
+  }
+  if (o.level !== undefined && B.level !== o.level) { const had = !!B.level; B.level = o.level; mark("身心障礙程度分級", had, !o.level, [$("b-level")]); }
+  hbRepaint();
+  return { filled, changed, cleared, linked, linkedLabs, marked };
+}
+/* 表單上這一項現在有沒有內容 */
+function hbHas(lab) {
+  const g = id => !!$(id).value.trim();
+  switch (lab) {
+    case "姓名": return g("b-name"); case "身分證字號": return g("b-idno"); case "生日": return g("b-by") || g("b-bm") || g("b-bd");
+    case "聯絡人姓名": return g("b-cname"); case "與個案關係": return g("b-rel"); case "聯絡電話": return g("b-phone"); case "戶籍地址": return g("b-house");
+    case "居住（修繕）地址": return B.liveSame || g("b-live"); case "聯絡（公文寄送）地址": return !!B.mail || g("b-mail");
+    case "是否領有身心障礙證明": return B.cert !== null; case "身心障礙類別": return !!B.cats.length || g("b-catother"); case "身心障礙程度分級": return !!B.level;
+  }
+  return false;
+}
+/* 檔頭宣告的編碼：一個標籤一個標籤掃（引號裡的字、註解、<script>／<textarea> 這類容器裡的字都不算），只看真正的 <meta> */
+function hbDeclared(head) {
+  const s = head.replace(/<!--[\s\S]*?(?:-->|$)/g, "");
+  const tagRe = /<(\/?)([a-zA-Z][^\s\/>]*)((?:[^>"']|"[^"]*"|'[^']*')*)>/g, attrRe = /([^\s"'=<>\/]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/g;
+  const RAW = /^(?:script|style|textarea|title|xmp|noscript|noembed|noframes|iframe)$/, stack = []; let m;
+  while ((m = tagRe.exec(s))) {
+    const name = m[2].toLowerCase(), top = stack[stack.length - 1];
+    if (top && top !== "template") { if (m[1] && name === top) stack.pop(); continue; }      // 在 script、textarea 這類容器裡：裡面的字都不算，只等它自己的結尾標籤
+    if (m[1]) { if (name === "template" && top === "template") stack.pop(); continue; }
+    if (name === "template" || RAW.test(name)) { stack.push(name); continue; }                // template 可以一層包一層，裡面也可以再有 script、textarea
+    if (stack.length) continue;
+    if (name !== "meta") continue;
+    const at = Object.create(null); let a; attrRe.lastIndex = 0;
+    while ((a = attrRe.exec(m[3]))) { const k = a[1].toLowerCase(); if (!(k in at)) at[k] = a[2] !== undefined ? a[2] : a[3] !== undefined ? a[3] : a[4]; }
+    if (at.charset !== undefined) return hbStrip(at.charset).toLowerCase();        // <meta charset="…">
+    if (String(at["http-equiv"] || "").toLowerCase() === "content-type") {         // <meta http-equiv="Content-Type" content="text/html; charset=…">
+      const c = /(?:^|[;\s])charset\s*=\s*["']?\s*([\w-]+)/i.exec(String(at.content || "")); if (c) return c[1].toLowerCase();
+    }
+  }
+  return "";
+}
+async function hbRead(file) {
+  if (!file.size) throw new Error("這個檔是空的");
+  if (file.size > HB_MAX) throw new Error("這個檔太大（超過 5MB），不像是那一頁存下來的網頁檔");
+  const u = new Uint8Array(await file.arrayBuffer()), at = s => [...s].every((c, i) => u[i] === c.charCodeAt(0));
+  if (at("PK")) throw new Error("這是 Word 檔或壓縮檔，不是網頁檔（.html）");
+  if (at("%PDF")) throw new Error("這是 PDF，不是網頁檔（.html）");
+  if (at("bplist")) throw new Error("這是 Safari 的「網頁封存」，裡面的內容讀不到；請在電腦上另存成「網頁，僅 HTML」（.html）");
+  if ((u[0] === 0xff && u[1] === 0xfe) || (u[0] === 0xfe && u[1] === 0xff)) throw new Error("這個檔的文字編碼（UTF-16）讀不準；請在電腦上另存成「網頁，僅 HTML」（.html）");
+  const head = String.fromCharCode.apply(null, u.subarray(0, Math.min(u.length, 4096)));
+  if (/^\s*(?:From:|MIME-Version:|Snapshot-Content-Location:)/i.test(head) && /multipart\/related/i.test(head))
+    throw new Error("這是「單一檔案」格式（.mhtml），裡面的內容讀不到；請在電腦上另存成「網頁，僅 HTML」（.html）");
+  try { return new TextDecoder("utf-8", { fatal: true }).decode(u); } catch (e) {}
+  // 不是 UTF-8：只認檔頭 <meta> 宣告的編碼（hbDeclared），而且只收 Big5
+  const lab = hbDeclared(head);
+  if (lab === "big5" || lab === "big5-hkscs" || lab === "cp950") { try { return new TextDecoder("big5", { fatal: true }).decode(u); } catch (e) {} }
+  throw new Error("這個檔的文字編碼讀不出來，沒辦法確定內容對不對");
+}
+let hbSeq = 0, hbLast = null, hbSwapped = false;        // hbLast：這一頁上一次帶入的是誰（還沒存也算）；hbSwapped：這一頁已經確認過「整份換掉」
+function hbReset() {                                    // 進基本資料頁：還沒讀完的那一份作廢，「儲存」恢復可以按
+  hbSeq++; hbLast = null; hbSwapped = false; $("basic-save").disabled = false;
+}
+function hbClear() {
+  $("v-basic").querySelectorAll(".imp").forEach(x => x.classList.remove("imp"));
+  const m = $("b-imp-msg"); m.hidden = true; m.textContent = ""; m.className = "note";
+}
+function hbSay(lines, cls) {
+  const m = $("b-imp-msg"); m.textContent = ""; m.className = "note" + (cls ? " " + cls : "");
+  lines.forEach(t => m.appendChild(mk("div", "", t))); m.hidden = false;
+}
+async function basicImport(file) {
+  const my = ++hbSeq, c0 = C, live = () => my === hbSeq && C === c0 && !$("v-basic").hidden, sv = $("basic-save");
+  sv.disabled = true;                                   // 讀檔中不能按儲存（不然會存到還沒帶入的那一份）
+  try {
+    const text = await Promise.race([hbRead(file), new Promise((_, rej) => setTimeout(() => rej(new Error("這個檔讀太久了（可能還在從雲端下載）；等它下載完再選一次")), HB_WAIT))]);
+    if (!live()) return;
+    const doc = new DOMParser().parseFromString(text, "text/html");
+    if (doc.querySelectorAll('input[name="cname"]').length !== 1 || doc.querySelectorAll('input[name="id_no"]').length !== 1)
+      throw new Error("這份不是衛福部「評估報告上傳」那一頁存下來的網頁檔（要剛好有一格姓名、一格身分證字號）");
+    const h = hbParse(doc);
+    if (!h.name || !h.idno) throw new Error("網頁檔裡的姓名或身分證字號是空的，不像是已經查到個案的那一頁");
+    const r = hbToBasic(h); let o = r.o, mode = "same";
+    // 跟三個基準比是不是同一個人：表單上現在的、這個個案存著的、這一頁上一次帶入的
+    const sb = (!basicIsNew && c0.basic) || {}, refs = [{ tag: "表單上", id: $("b-idno").value.trim().toUpperCase(), nm: $("b-name").value.trim() }];
+    if (!basicIsNew && !hbSwapped) refs.push({ tag: "這個個案存著的", id: String(sb.idno || "").trim().toUpperCase(), nm: String(sb.name || "").trim() });
+    if (hbLast) refs.push({ tag: "上一次帶入的", id: hbLast.idno, nm: hbLast.name });
+    const differs = x => x.id ? x.id !== o.idno : !!x.nm && x.nm !== o.name, agrees = x => x.id ? x.id === o.idno : !!x.nm && x.nm === o.name;
+    const diff = refs.find(differs), show = x => x.tag + "：" + (x.nm || "（沒有姓名）") + "　" + (x.id || "（沒有身分證字號）");
+    const n = basicIsNew ? 0 : (c0.reports || []).length;
+    if (diff) {                                           // 另一個人
+      if (n) {
+        hbSay(["沒有帶入：這份網頁檔跟這個個案不是同一個人，而這個個案已經有 " + n + " 份報告，不能直接換成另一個人。表單沒有變。",
+               "網頁檔：" + o.name + "　" + o.idno + "｜" + show(diff),
+               "是另一位個案：請回首頁按「＋ 新個案」，在那裡選這份檔。",
+               "是同一個人、只是存著的身分證字號或姓名打錯：先在這一頁改成跟網頁檔一樣、按「儲存」，再進來選一次。"], "bad");
+        return;
+      }
+      const yes = confirm("這份網頁檔跟" + diff.tag + "不是同一個人，可能選到別的個案的檔：\n\n網頁檔：" + o.name + "　" + o.idno + "\n" + show(diff) +
+        "\n\n要把表單整份換成網頁檔這個人的嗎？\n（表單上原本的基本資料會全部換掉；網頁檔裡沒有或看不懂的項目會清空，不會留著前一個人的）");
+      if (!live()) return;
+      if (!yes) { hbSay(["沒有帶入：你按了取消，表單沒有變。"]); return; }
+      mode = "other";
+    } else if (!refs.some(agrees)) {                       // 沒有任何姓名或身分證字號可以比
+      if (n) {                                            // 已經有報告：不能確定這些報告是不是這個人的 → 不帶
+        hbSay(["沒有帶入：這個個案已經有 " + n + " 份報告，但表單上和存著的資料都沒有姓名與身分證字號，沒辦法確定這份網頁檔是不是同一個人。表單沒有變。",
+               "網頁檔：" + o.name + "　" + o.idno,
+               "是同一個人：先在下面的姓名或身分證字號欄填好（要跟網頁檔一樣），再選一次。",
+               "是另一位個案：請回首頁按「＋ 新個案」，在那裡選這份檔。"], "bad");
+        return;
+      }
+      if (HB_ITEMS.some(hbHas)) {                         // 還沒有報告，表單卻已經填了別的
+        const yes = confirm("表單上沒有姓名與身分證字號，但其他欄位已經有內容，沒辦法確定是不是同一個人的。\n\n網頁檔：" + o.name + "　" + o.idno +
+          "\n\n按「確定」：表單整份換成網頁檔的（網頁檔裡沒有或看不懂的項目會清空）。\n想保留已經填的內容：按「取消」，先把姓名或身分證字號填上，再選一次。");
+        if (!live()) return;
+        if (!yes) { hbSay(["沒有帶入：你按了取消，表單沒有變。"]); return; }
+        mode = "blank";
+      }
+    }
+    const full = mode !== "same";
+    if (full) o = Object.assign({}, HB_EMPTY, o);
+    const kept = list => full ? [] : list.filter(hbHas);  // 沒帶入的項目裡，表單上原本有填的（要在改表單之前看）
+    const missKept = kept(r.miss), badKept = kept(r.bad);
+    const prev = [...$("v-basic").querySelectorAll(".imp")];
+    const st = hbApply(o), cnt = st.filled.length + st.changed.length, lines = [];
+    hbLast = { idno: o.idno, name: o.name }; if (full) hbSwapped = true;
+    const any = cnt + st.cleared.length + st.linked.length;
+    if (any) prev.forEach(e => { if (!st.marked.has(e)) e.classList.remove("imp"); });      // 黃色只標這一次的變動；這次什麼都沒變，上一次的標記原樣留著
+    lines.push(cnt ? (mode === "other" ? "已整份換成網頁檔這個人的，帶入 " : mode === "blank" ? "已整份換成網頁檔的，帶入 " : "已從網頁檔帶入 ") + cnt + " 項（用黃色標出來的）。請核對，按最下面的「儲存」才算數。"
+               : any ? "這次有下面的欄位變動。請核對，按最下面的「儲存」才算數。"
+               : r.miss.length || r.bad.length ? "這次沒有帶入任何變動。" : "網頁檔的內容跟表單上的一樣，沒有東西要改。");
+    if (st.changed.length) lines.push("原本有別的內容、已換成網頁檔的：" + st.changed.join("、"));
+    if (st.cleared.length) lines.push("已清空（" + (mode === "other" ? "換了人；網頁檔裡沒有或看不懂的項目，不留前一個人的" : mode === "blank" ? "整份換成網頁檔的；網頁檔裡沒有或看不懂的項目" : "網頁檔寫的是沒有證明") + "）：" + st.cleared.join("、"));
+    if (st.linked.length) lines.push("勾選沒動、但實際的地址跟著變了，請確認：" + st.linked.join("、"));
+    const tail = k => { k = k.filter(x => !st.linkedLabs.includes(x)); return k.length ? "。其中表單上原本有填、照舊留著：" + k.join("、") : ""; };
+    if (r.bad.length) lines.push("網頁檔裡看不懂或互相矛盾、沒有帶入：" + r.bad.join("、") + tail(badKept));
+    r.notes.forEach(t => lines.push(t));
+    if (r.miss.length) lines.push("網頁檔裡沒有或是空的、沒有帶入：" + r.miss.join("、") + tail(missKept));
+    const odd3 = B.cert === false && (B.cats.length || $("b-catother").value.trim() || B.level);
+    if (odd3) lines.push("請確認：表單上現在勾的是沒有證明，但類別或程度還有內容。");
+    hbSay(lines, st.changed.length || st.cleared.length || st.linked.length || r.bad.length || r.notes.length || odd3 ? "warn" : "");
+  } catch (err) {
+    if (live()) hbSay(["沒有帶入：" + (err && err.message || err) + "。表單沒有變。"], "bad");
+  } finally {
+    if (my === hbSeq) sv.disabled = false;
+  }
+}
+for (const id of ["b-html", "b-html2"]) $(id).addEventListener("change", e => {
+  const f = e.target.files && e.target.files[0]; e.target.value = "";
+  if (f) basicImport(f);
+});
+$("v-basic").addEventListener("input", e => { if (e.target.classList) e.target.classList.remove("imp"); });            // 你自己改過的那一格就不再標黃
+$("v-basic").addEventListener("click", e => { const c = e.target.closest ? e.target.closest(".chips") : null; if (c) c.classList.remove("imp"); });
 
 /* ── 把基本資料對到這份模板的欄位（對不上的不猜、留空） ──
    規則（寧可不帶，也不帶錯）：
