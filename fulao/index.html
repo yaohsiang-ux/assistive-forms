@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-6aJwSN3FLYS2KnZH8bPRx2ObgxRhsPAYVIkpgOXu1kA='; style-src 'unsafe-inline'; img-src 'self' data: blob:; manifest-src 'self'; connect-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-gyv9FWpt5At8Jo9ECVVoyOgAKF21E30e2MzknDaXmU8='; style-src 'unsafe-inline'; img-src 'self' data: blob:; manifest-src 'self'; connect-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <title>扶老圖片工具</title>
 <link rel="manifest" href="manifest.webmanifest">
@@ -29,6 +29,11 @@ button,input,select{font:inherit;color:inherit}
 .btn.danger{color:var(--bad)}
 .box{border:1px solid var(--line);border-radius:13px;padding:12px;margin:8px 0;background:var(--card)}
 .box .t{font-weight:600}.box .s{color:var(--muted);font-size:13px}
+.caserow{display:flex;align-items:center;gap:10px}
+.caserow .cmain{flex:1;min-width:0;word-break:break-word;overflow-wrap:anywhere}
+.caserow .btn{flex:none}
+#fin-toggle{color:var(--muted)}
+#fin-list .box .t{color:var(--muted)}
 label{display:block;font-size:13.5px;color:var(--muted);margin:10px 0 3px}
 input[type=text],input[type=date]{width:100%;border:1px solid var(--line);border-radius:10px;padding:10px;background:var(--bg)}
 .pages{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:10px 0}
@@ -87,6 +92,10 @@ textarea{display:block;width:100%;border:1px solid var(--line);border-radius:10p
   <p class="warn" id="a2hs" hidden></p>
   <button class="btn pri wide" id="btn-new">＋ 新個案</button>
   <div id="case-list"></div>
+  <div id="fin-box" hidden>
+    <button class="btn wide" id="fin-toggle"></button>
+    <div id="fin-list" hidden></div>
+  </div>
   <p class="sub">提醒：把主畫面上這個工具的圖示刪掉，裡面的個案資料也會一起刪掉。</p>
 </div>
 <!-- ══ 個案：頁面清單 ══ -->
@@ -100,6 +109,8 @@ textarea{display:block;width:100%;border:1px solid var(--line);border-radius:10p
   <button class="btn wide" id="case-rec"></button>
   <div class="pages" id="pages"></div>
   <button class="btn pri wide" id="share-all">全部匯出（分享圖片）</button>
+  <p class="warn" id="case-fin" hidden></p>
+  <button class="btn wide" id="case-done"></button>
   <button class="btn wide" id="case-crop"></button>
   <button class="btn wide" id="case-fmt"></button>
   <button class="btn wide" id="case-edit">改個案名稱或日期</button>
@@ -132,7 +143,7 @@ textarea{display:block;width:100%;border:1px solid var(--line);border-radius:10p
              平面圖（房間方框、牆、門弧、馬桶／洗手台／浴缸等符號），匯出成圖片從手機分享出去。
    資料：只存在這支手機（IndexedDB），不上傳到任何地方；沒有連網功能。
    ══════════════════════════════════════════════════════════ */
-const VERSION = "v6";
+const VERSION = "v7";
 const $ = id => document.getElementById(id);
 const mk = (tag, cls, txt) => { const e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; };
 let toastT = null;
@@ -183,6 +194,10 @@ const DB = {
     t.oncomplete = () => res(out); t.onerror = t.onabort = ev => rej(err || DB.why(t, ev, "沒存成功"));
     const rq = t.objectStore("cases").get(cid);
     rq.onsuccess = () => { try { const c = rq.result; if (!c) throw new Error("找不到這個個案"); fn(c, t); c.at = Date.now(); t.objectStore("cases").put(c, cid); out = c; } catch (e) { err = e; try { t.abort(); } catch (x) {} } }; }); },
+  /* 只改「已完成」這一欄（v7）：同一筆交易裡讀出最新的那一筆再寫回；不改排序用的時間 at。個案不在了回傳 null、不寫 */
+  setDone(cid, on, at) { return DB.run("cases", "readwrite", (t, res, rej) => { let out = null; const o = t.objectStore("cases");
+    t.oncomplete = () => res(out); t.onerror = t.onabort = ev => rej(DB.why(t, ev, "沒存成功"));
+    const rq = o.get(cid); rq.onsuccess = () => { const c = rq.result; if (!c) return; if (on) c.done = at; else delete c.done; o.put(c, cid); out = c; }; }); },
   /* 刪掉整個個案：個案、它的每一頁、每一頁的照片，同一筆交易 */
   dropCase(cid) { return DB.run(["cases", "pages", "blobs"], "readwrite", (t, res, rej) => { const pages = t.objectStore("pages"), blobs = t.objectStore("blobs");
     t.oncomplete = () => res(); t.onerror = t.onabort = ev => rej(DB.why(t, ev, "沒刪成功"));
@@ -438,18 +453,25 @@ function askCase(c) {                             // 新增或修改個案：姓
     const ok = mk("button", "btn pri wide", "確定"); ok.id = "c-ok"; ok.onclick = () => { if (!n.value.trim()) return toast("請填姓名", true); closeSheet(); res({ name: n.value.trim(), date: d.value || today() }); };
     const no = mk("button", "btn wide", "取消"); no.onclick = () => { closeSheet(); res(null); }; box.appendChild(ok); box.appendChild(no); $("sheet").hidden = false; });
 }
-async function goHome0() {
-  const tok = ++viewTok; C = null; show("v-home"); markAt(null);
-  const cases = (await DB.all("cases")).sort((a, b) => (b.at || 0) - (a.at || 0)); if (tok !== viewTok) return;
-  const list = $("case-list"); list.textContent = "";
+async function goHome0(keepY) {                  // keepY＝原地重畫（在清單上按了完成／移回）：不換頁，重畫完捲回這個位置（v7）
+  const stay = typeof keepY === "number", tok = ++viewTok; C = null; if (!stay) { show("v-home"); markAt(null); }
+  const cases = (await DB.all("cases")).sort((a, b) => (b.at || 0) - (a.at || 0)); if (tok !== viewTok || (stay && $("v-home").hidden)) return;
+  const list = $("case-list"), fin = $("fin-list"); list.textContent = ""; fin.textContent = "";      // 清空與加列在同一段做完，不會同一位畫出兩列
+  const act = cases.filter(c => !c.done), done = cases.filter(c => c.done).sort((a, b) => b.done - a.done);      // 已完成的：最近按的排上面
   if (!cases.length) list.appendChild(mk("p", "sub", "還沒有個案。按上面的「＋ 新個案」開始。"));
-  for (const c of cases) { const b = mk("div", "box"); b.dataset.id = c.id; b.appendChild(mk("div", "t", c.name)); b.appendChild(mk("div", "s", c.date + "｜" + c.pages.length + " 頁")); b.onclick = () => openCase(c.id); list.appendChild(b); }
+  else if (!act.length) list.appendChild(mk("p", "sub", "個案都收到下面的「已完成」了。"));
+  for (const c of act) list.appendChild(caseRow(c));
+  if (done.length) fin.appendChild(mk("p", "sub", "這幾位是你自己按「完成」收起來的。照片、平面圖、評估紀錄都還在手機裡，點進去照常可以看、可以改、可以匯出；按「移回」就回到上面的清單。"));
+  for (const c of done) fin.appendChild(caseRow(c));
+  if (!done.length) finOpen = false;               // 已完成清空了：下次再有的時候從收著開始
+  $("fin-box").hidden = !done.length; finPaint();
+  if (stay) window.scrollTo(0, keepY);
 }
 async function openCase0(id) {
   const tok = ++viewTok, c = await DB.get("cases", id); if (tok !== viewTok) return;
   if (!c) { toast("找不到這個個案", true); return goHome(); }
   const pages = []; for (const pid of c.pages) { const p = await DB.get("pages", pid); if (tok !== viewTok) return; if (p) pages.push(p); }
-  C = c; show("v-case"); markAt({ c: c.id }); $("case-title").textContent = c.name; $("case-sub").textContent = "評估日期 " + c.date + "｜共 " + pages.length + " 頁（匯出時照這個順序編號）"; prefLabels(); recLabel();
+  C = c; show("v-case"); markAt({ c: c.id }); $("case-title").textContent = c.name; $("case-sub").textContent = "評估日期 " + c.date + "｜共 " + pages.length + " 頁（匯出時照這個順序編號）"; prefLabels(); recLabel(); caseDonePaint();
   const box = $("pages"), thumbs = []; box.textContent = ""; THUMBS = thumbs;
   pages.forEach((p, i) => {
     const el = mk("div", "pg"), cv = mk("canvas"); cv.width = 480; cv.height = 270; el.dataset.id = p.id; el.appendChild(cv); el.appendChild(mk("div", "n", (i + 1) + "・" + (p.type === "photo" ? "照片頁" : "平面圖")));
@@ -494,6 +516,62 @@ $("add-photo").onchange = e => {
 };
 $("add-plan").onclick = () => { const cid = C && C.id; if (!cid) return; const page = { id: uid("p"), type: "plan", walls: [], doors: [], items: [], labels: [] };
   mutCase(cid, (c, t) => { if (!c.pages.includes(page.id)) c.pages.push(page.id); t.objectStore("pages").put(page, page.id); }).then(() => { if (stillOn(cid)) return editPage(page.id); }, saveErr); };
+/* ── 完成的個案：從個案清單收起（v7） ─────────────────────
+   負責人 12/7：扶老的部分也要像輔具填寫器一樣，完成的個案可以收起來（照填寫器 v16 的做法）。
+   · 自己按「完成」才收，程式不會自己判斷有沒有上傳扶老系統
+   · 記在個案資料的 done（按下去的時間）；沒有這一欄＝還在上面的清單。舊版（v6 以前）不認得這一欄，會照常全部列出來；
+     舊版改個案（DB.mutate）也是讀出整筆再寫回，不會把這一欄洗掉
+   · 收起只是不排在上面的清單：照片、平面圖、評估紀錄都還在手機裡；展開「已完成」那一區可以點進去照常看、改、匯出，也可以移回來
+   · 按「完成／移回」不改排序用的時間（at），移回來會排回原本的位置
+   · 只有 caseDone 會改 done：排隊做（跟其他改資料的動作一個一個來，做的時候清單鎖住、不會連按兩次），
+     在同一筆資料庫交易裡讀出最新的那一筆、只改這一欄（DB.setDone）；個案已經被刪掉就不寫 */
+let finOpen = false;                              // 「已完成」那一區現在有沒有展開（只記到這個頁面重新載入為止）
+const hm = ts => { const d = new Date(ts); return (d.getFullYear() !== new Date().getFullYear() ? d.getFullYear() + "/" : "") + (d.getMonth() + 1) + "/" + d.getDate() + " " + pad2(d.getHours()) + ":" + pad2(d.getMinutes()); };      // 不是今年的才寫年份
+function caseDone(cid, on) {                      // 回傳寫進手機的那一筆；找不到或寫不進去會丟錯誤
+  return serial(async () => {
+    const c = await DB.setDone(cid, on, Date.now());
+    if (!c) throw new Error("找不到這個個案（可能已經刪掉了）");
+    if (C && C.id === cid) { if (c.done) C.done = c.done; else delete C.done; }      // 畫面上正開著這一位：顯示用的也跟著改（真正算數的是手機裡那一筆）
+    return c;
+  });
+}
+const doneMsg = c => c.done ? "已收到下面的「已完成」（可以展開、也可以移回）" : "已移回上面的清單";
+function caseRow(c) {
+  const b = mk("div", "box caserow"), main = mk("div", "cmain"); b.dataset.id = c.id;
+  main.appendChild(mk("div", "t", c.name)); main.appendChild(mk("div", "s", c.date + "｜" + c.pages.length + " 頁"));
+  if (c.done) main.appendChild(mk("div", "s", hm(c.done) + " 按了完成"));
+  const x = mk("button", "btn sm", c.done ? "移回" : "完成"); x.dataset.done = c.done ? "back" : "done";
+  x.onclick = e => {
+    e.stopPropagation();                          // 按這顆不會順便點進個案
+    if (x.disabled) return;
+    x.disabled = true;                            // 寫好、清單重畫好之前這一顆不能再按（舊的這一列會被新的換掉）
+    const t0 = viewTok, y = window.scrollY;
+    caseDone(c.id, !c.done).then(r => {
+      toast(doneMsg(r));
+      if (viewTok !== t0 || $("v-home").hidden) return;      // 這段時間畫面已經換過（例如點進了別的個案）：不重畫、不捲動
+      return goHome0(y).catch(() => { x.disabled = false; toast("狀態已經改好了，但清單沒有重新整理成功；點進任一位個案再回來就會更新", true); });
+    }, err => { x.disabled = false; saveErr(err); });
+  };
+  b.appendChild(main); b.appendChild(x); b.onclick = () => openCase(c.id);
+  return b;
+}
+function finPaint() {
+  const n = $("fin-list").querySelectorAll(".box").length;
+  $("fin-toggle").textContent = "已完成 " + n + " 位（" + (finOpen ? "點一下收起" : "點一下展開") + "）";
+  $("fin-list").hidden = !finOpen;
+}
+$("fin-toggle").onclick = () => { finOpen = !finOpen; finPaint(); };
+function caseDonePaint() {                        // 個案頁：現在是不是「已完成」
+  if (!C) return;
+  const st = $("case-fin"); st.hidden = !C.done;
+  st.textContent = C.done ? "已完成（" + hm(C.done) + " 你按的）：在個案清單要展開「已完成」那一區才看得到。" : "";
+  $("case-done").textContent = C.done ? "移回個案清單（取消「已完成」）" : "這個個案完成了：從個案清單收起";
+}
+$("case-done").onclick = () => {
+  const cid = C && C.id; if (!cid) return;
+  caseDone(cid, !C.done).then(r => { toast(doneMsg(r)); if (C && C.id === cid) caseDonePaint(); }, saveErr);
+};
+
 /* 照片頁匯出的樣子：預設跟以前 Keynote 一樣是 16:9 白底；也可以改成只留照片（裁掉兩邊的白邊）。這是這支手機的偏好，不跟著個案 */
 function cropOn() { try { return localStorage.getItem("fulao.crop") === "1"; } catch (e) { return false; } }
 function prefLabels() { $("case-crop").textContent = "照片頁匯出成：" + (cropOn() ? "只留照片（裁掉白邊）" : "16:9 白底、照片置中") + "　［點一下切換］";
