@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-55Eo3w7ppD6mVaPDL4EESaP1ZoflOtSeSVZb2Z8YyGg=' 'sha256-wUYK1fDCFpuPLVMCO6a9lXXxQEoJ+pqpU271NQOzVlk='; style-src 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; manifest-src 'self'; connect-src 'self' https://*.ts.net:*; worker-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-G20MUpSfYg/0Pz2ZsSA8cBtCjmD2x9iJWMS6r4sEAwE=' 'sha256-DZ9X/w5IhhW2jTlrxvTUMk0n7+ZuettxWJryMUk5ogI='; style-src 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; manifest-src 'self'; connect-src 'self' https://*.ts.net:*; worker-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <title>輔具報告填寫器</title>
 <link rel="manifest" href="manifest.webmanifest">
@@ -392,7 +392,7 @@ footer .st{flex:1;font-size:12px;color:var(--muted);line-height:1.35;min-width:0
          每次匯出都從原檔重新建一份再寫，不沿用上一次改過的內容。
          有附照片時，另外只「新增」照片檔並在關聯表、類型表各加一行，原有的檔案一個位元組都不動。
    ══════════════════════════════════════════════════════════ */
-const VERSION = "v18";
+const VERSION = "v19";
 const NS_W   = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const NS_W14 = "http://schemas.microsoft.com/office/word/2010/wordml";
 const NS_MC  = "http://schemas.openxmlformats.org/markup-compatibility/2006";
@@ -5039,15 +5039,24 @@ function cushDecor(c, b) {                             // 卡片畫好之後：�
   }
 }
 
-/* ── 同一位個案的報告之間：相同的題目填一次，打開另一份時帶入（v18） ─────────────
+/* ── 同一位個案的報告之間：相同的題目填一次，打開另一份時帶入（v18；v19 補上對不到的題目） ─────────────
    負責人 12/1 定的：
    · 只同步「身體狀況」：報告書第三節（身體功能與構造及輔具使用相關評估）裡列在 SYNC_HEADS 的那幾個小節，加上身體尺寸。
      基本資料另有自動帶入；「評估結果」之後、目前使用的輔具、輔具種類、使用情境一律不同步
-   · 哪一題對哪一題（三種；都對不上的就不帶，寧可不帶也不帶錯）：
-     A 小節、題目那一行、選項都一模一樣（方框、填空、「甲/乙」框選）
+     12/7 加進來：視知覺能力、認知／判斷能力、定位（定向）能力、易導致壓傷的危險因子、日常活動能力（坐／站／行走…那張表）、
+     「其他相關狀況」的一般項目（各輔具自己的「穿著獨立性」「其他可能影響…使用之情形」不帶）。20 與 21 的截肢原因、殘肢狀況、殘肢量測不帶（上肢、下肢是不同的肢體）
+   · 小節名稱：同一格裡寫成好幾行的小標題接起來看（「骨盆」＋「(可複選)」＝「骨盆」）；名稱不同但是同一題的照 SYNC_TALIAS
+     （負責人 12/7：「坐姿維持能力（靜態下）」＝「靜態坐姿平衡」＝「坐姿平衡」；「坐姿維持能力（輪椅移動時）」＝「動態坐姿平衡」，
+       選項「良好＝良好、尚可維持平衡＝尚可、需以輔具加強軀幹支撐＝不佳，需用手或他人扶持下協助返回原靜態坐姿」）
+   · 哪一題對哪一題（四種；都對不上的就不帶，寧可不帶也不帶錯）：
+     A 小節、題目那一行、選項都一模一樣（方框、填空、下拉選單、「甲/乙」框選；表格裡一列一題的看那一列的名稱與欄名）
      B 「輔具使用之相關診斷」底下的疾病名稱：各份只是換行的位置不同，名稱一樣就是同一個
        （只認整行從方框開始的、名稱在那個小節只出現一次的、後面沒有接填空的；「其他」「無」這種到處都有的名稱不算）
      C 身體尺寸依名稱對（SYNC_DIMS）。單位要一樣才帶，不換算；可以選公分／英吋的那幾份，要剛好勾一個才算有單位
+     D 同一題底下選項名稱一樣（v19）：整行的字不必一樣（例如有的那一行多一個「□其他」、有的拆成好幾行）。
+       題目＝小節（或小節＋行首的題目名稱，例如「骨盆／坐姿時骨盆經常」）；選項名稱去掉「，部位」「；變形情況」這種附註後比，
+       負責人 12/7 確認的同義：壓傷「未曾發生＝未發生」、髖部「內收變形＝內收、外展變形＝外展」、脊柱「無明顯變形＝正常或無明顯變形」、
+       動態坐姿平衡（上面那三個）（SYNC_OPT_EQ）
    · 只在「打開這一份」的時候帶（還有你在這一份改勾長度單位、量法小方框的那一下）；匯出、整案分享不會帶——沒打開看過的不算
    · 一組一起帶、一組一起看（方框、後面的填空、「甲/乙」框選都算在裡面）。一組＝
        相關診斷：一題（連同它換到下一行的選項。病名那幾行是同一題；「管路/造口」與它下一行的「其他」是另一題）
@@ -5055,8 +5064,9 @@ function cushDecor(c, b) {                             // 卡片畫好之後：�
      只帶進「整組都空著、你都沒動過」的地方；你動了其中任何一格，整組就算你的，不再帶、也不再跟著變
    · 別份有沒有「答這一組」看整組：它在這一組勾了或填了任何東西就算答了，它沒勾的選項＝它說「不是」
    · 答了這一組的幾份報告要完全一樣才帶；不一樣、或跟這一份已經填的不一樣：不帶，寫在最上面與那幾題下面；之前帶進來的若變成不一樣，收回
-   · 答了這一組的那一份，題目要跟這一份整組對得齊才算數（病名那一題除外：各份的病名本來就不完全一樣）。只對得上一部分＝沒辦法確認它整組說了什麼：
-     不帶，也不拿別份的來拼（免得這一份的「未曾發生」配上那一份的「目前有」）
+   · 別份的題目只對得上這一份的一部分也可以（v19；例如 01 的骨盆沒有 16 的「變形情況」，01 照樣可以把骨盆帶給 16，「變形情況」那幾格留空）。
+     但「說是的那一格」（勾了或填了），答了這一組的每一份都要有這一格才算數；有一份沒有這一格＝沒辦法確認，那一格不帶
+     （病名除外：各份的病名清單本來就不同）。不拿別份的來拼：這一份的「未曾發生」不會配上那一份的「目前有」
    · 有任何一份報告這一次讀不出來：這一次整個不同步、已經帶進來的不動（讀不到≠被移除；只有確定從個案裡移除的那一份，帶進來的才改成算你的）
    · 填空、框選若是某個方框的（「□異常：＿」「□中風偏癱(左/右)」），那個方框有勾才帶；你取消那個方框，帶進來的那一格一起收回
    · 帶進來之後你沒動過的，下次打開會跟著來源那一份：它改了就跟著改，它清掉了就跟著清；來源那一份已經不在了就留著、算你的
@@ -5068,10 +5078,23 @@ function cushDecor(c, b) {                             // 卡片畫好之後：�
 const SYNC_MARK = "sync=", SYNC_SEP = "\u0001";
 const SYNC_SEC = /^三[、．.]\s*身體功能與構造及輔具使用相關評估/;
 const SYNC_HEADS = new Set(["輔具使用之相關診斷", "相關疾病或障礙", "壓傷(褥瘡)", "※以下數據之長度單位為", "身體尺寸量測", "肌肉張力", "異常肌張力", "皮膚感覺",
-  "坐姿維持能力", "坐姿平衡", "靜態坐姿平衡", "動態坐姿平衡", "在未扶持下，身體重心往該側移動容易失去平衡", "骨盆", "脊柱", "頭部控制", "髖部", "膝部", "踝部",
-  "其他攣縮", "下肢承重能力", "意識狀態", "翻身能力", "轉位能力"]);
+  "靜態坐姿平衡", "動態坐姿平衡", "在未扶持下，身體重心往該側移動容易失去平衡", "骨盆", "脊柱", "頭部控制", "髖部", "膝部", "踝部",
+  "其他攣縮", "下肢承重能力", "意識狀態", "翻身能力", "轉位能力",
+  "視知覺能力", "定位(定向)能力", "易導致壓傷的危險因子"]);       // 最後一排是 12/7 加的；名稱是 SYNC_TALIAS 換過之後的
+const SYNC_TALIAS = { "靜態下坐姿維持能力": "靜態坐姿平衡", "坐姿平衡": "靜態坐姿平衡",      // 負責人 12/7：這三個是同一題（選項也一字不差）
+  "輪椅移動時坐姿維持能力": "動態坐姿平衡",                                                    // 負責人 12/7 再問一次後：這兩個也是同一題（選項照 SYNC_OPT_EQ 對）
+  "易導致壓傷發生的危險因子": "易導致壓傷的危險因子", "易導致壓傷(褥瘡)相關危險因子": "易導致壓傷的危險因子" };
+const syncCanon = k => SYNC_TALIAS[k] || k;
+const SYNC_CONT = new Set(["其他相關狀況", "身體功能與構造評估"]);   // 一個小節裡放了好幾題、每一行開頭寫自己的題目名稱：一題一組，各自看
+const SYNC_CONT_OK = { "身體功能與構造評估": /^視知覺$/,           // 這種小節裡只認這幾題（20～24「其他相關狀況」只認一般的身體狀況；各輔具自己的穿著獨立性等不認）
+  "其他相關狀況": /^(?:異常反射|神經受損|異常肌肉張力|動作協調異常|認知能力|淋巴水腫|上肢功能障礙|曾接受矯正手術或內固定)$/ };
+const SYNC_CONT_NO = /穿著獨立性|影響.*使用之情形/;                 // 各輔具自己的題目（義肢、矯具、特製鞋各是各的）：不帶
+const SYNC_GRID = new Set(["坐", "坐站", "站", "平地行走", "斜坡行走", "樓梯行走", "跨越門檻"]);   // 表格裡一列一題（19、27 的日常活動能力）
+const SYNC_QALIAS = { "身體功能與構造評估／視知覺": "視知覺能力" };   // 寫在別的小節裡、其實是同一題的
+const SYNC_OPT_EQ = { "壓傷(褥瘡)": { "未曾發生": "未發生" }, "髖部": { "內收變形": "內收", "外展變形": "外展" }, "脊柱": { "無明顯變形": "正常或無明顯變形" },
+  "動態坐姿平衡": { "尚可維持平衡": "尚可", "需以輔具加強軀幹支撐": "不佳", "不佳需用手或他人扶持下協助返回原靜態坐姿": "不佳" } };   // 負責人 12/7 確認
 const SYNC_DIAG = "輔具使用之相關診斷";
-const SYNC_LEADS = new Set(["管路/造口"]);                          // 自己一列、題目名稱寫在行首的身體狀況題（有的範本它不在任何白名單標題的那一格底下）：依題目名稱認
+const SYNC_LEADS = new Set(["管路/造口", "認知/判斷能力"]);          // 自己一列、題目名稱寫在行首（或上一行）的身體狀況題（有的範本它不在任何白名單標題的那一格底下）：依題目名稱認
 const SYNC_GENERIC = /^(?:其他|無|有|正常|異常|是|否)$/;
 const SYNC_NOGUARD = new Set([SYNC_DIAG, "※以下數據之長度單位為", "身體尺寸量測"]);   // 這幾個小節裡一題一組；其餘小節整個小節一組
 const SYNC_NODIM = /目前使用|已使用|現有|照顧者|規格|配置/;          // 這種小節裡的尺寸不是「這個人的身體尺寸」：不依名稱對
@@ -5101,9 +5124,15 @@ const SYNC_QKEY = { SC: "AX", OC: "OC2", UA: "UA2" };              // 勾了那�
 const SYNC_SCANS = new WeakMap();
 const syncNorm = s => ci(String(s == null ? "" : s)).replace(/[\s　＿_]+/g, "");
 const syncBare = s => syncNorm(s).replace(SYNC_BOX, "");
-const syncHeadKey = s => syncNorm(s).replace(/（/g, "(").replace(/）/g, ")").replace(/\(可複選\)/g, "").replace(/[：:]+$/, "");
+const syncHeadKey = s => syncNorm(s).replace(/[\uE000-\uF8FF]/g, "").replace(/（/g, "(").replace(/）/g, ")").replace(/\(可複選\)/g, "").replace(/[：:]+$/, "");      // 符號字型的箭頭（「坐→站」的→是私用區的字）不算
 const syncStrip = s => syncNorm(s).replace(/[()（）]/g, "");
 const syncLab = s => syncNorm(s).split(/[□☐■☑▓]/)[0];              // 方框的名稱：有的範本會把下一個方框連名稱一起讀進來（編號 27「腸造口□膀胱造口」），只取前面那一段
+function syncOpt(s, topic) {                                       // 比對用的選項名稱（D）：去掉附註與標點，再照負責人確認的同義換掉
+  let x = syncLab(s).replace(/[：:]+$/, "").split(/[；;]/)[0];
+  x = x.replace(/，(?:部位|原因|狀況簡述|位置)$/, "").replace(/[(（](?:有可能造成使用風險|影響操作之安全性)[)）]?$/, "");
+  x = x.replace(/[，,：:、]/g, "");
+  const eq = SYNC_OPT_EQ[topic]; return (eq && eq[x]) || x;
+}
 
 /* 卡片 b 是不是真的歸標題 h 管。標題寫在表格的格子裡時，它只管「同一列」與「那一格往下合併到的列」；
    排在它後面、但已經是別的列（左邊另有自己的名稱，只是沒被認成標題）的題目不算——那是別的題目，只是中間剛好沒有別的標題 */
@@ -5130,28 +5159,49 @@ function syncScan(model) {
   if (SYNC_SCANS.has(model)) return SYNC_SCANS.get(model);
   const res = { ents: new Map(), bySig: new Map(), groups: new Map(), bgk: new Map(), units: [], qdim: new Map(), live: new Set() };
   const B = model.blocks, list = [], seen = new Map(), diagN = new Map(), qualIds = new Set();
-  const ok = b => !!b && b.kind === "q" && Array.isArray(b.items) && !b.delCtl && !b.addCtl && !b.uniCtl && !b.phOnly && !b.grid && !b.cellFld && !b.altOnly && !b.xrow;
-  let inSec = false, head = "", hk = "", headRaw = "", unit = null, hi = 0, qi = 0, wl = false, gk = "", hb = null, wl0 = false, guard = false;
+  const ok0 = b => !!b && b.kind === "q" && Array.isArray(b.items) && !b.delCtl && !b.addCtl && !b.uniCtl && !b.phOnly && !b.cellFld && !b.altOnly && !b.xrow;
+  const ok = b => ok0(b) && !b.grid;
+  const known = k => SYNC_HEADS.has(syncCanon(k)) || SYNC_CONT.has(k) || SYNC_GRID.has(k) || SYNC_DIM_HEADS.has(k);
+  let inSec = false, segs = "", hk = "", hkM = "", hkL = "", headRaw = "", unit = null, hi = 0, qi = 0, wl = false, gk = "", hb = null, wl0 = false, guard = false, prevHead = null, pend = "";
   const add = (f, b, t, sig, extra) => { const e = Object.assign({ f, b, t, sigs: [sig], head: headRaw, gk, guard }, extra || {}); list.push(e); seen.set(sig, (seen.get(sig) || 0) + 1); return e; };
   const before = (c, t) => { const el = fieldEl(c); return !!el && !!t && !!(el.compareDocumentPosition(t) & 4); };      // 方框 c 在文件裡排在 t 前面
   const bump = k => diagN.set(k, (diagN.get(k) || 0) + 1);
   for (let i = 0; i < B.length; i++) {
     const b = B[i];
     if (b.kind === "head") {
-      if (secHead(b.text)) inSec = SYNC_SEC.test(ci(String(b.text || "")).trim());
-      head = syncNorm(b.text); hk = syncHeadKey(b.text); headRaw = String(b.text || "").trim(); unit = null; hi++; qi++;      // 換了小節：長度單位管到這裡為止
-      wl0 = SYNC_HEADS.has(hk); hb = b;
+      const t = syncNorm(b.text), sec = secHead(b.text), join = !sec && !!prevHead && !!b.tc && prevHead.tc === b.tc;      // 同一格裡接著寫的小標題（「骨盆」＋「(可複選)」）：接起來當同一個名稱
+      if (sec) inSec = SYNC_SEC.test(ci(String(b.text || "")).trim());
+      if (join) { segs += t; headRaw += String(b.text || "").trim(); } else { segs = t; headRaw = String(b.text || "").trim(); hi++; hb = b; }
+      prevHead = sec ? null : b; unit = null; qi++; pend = "";       // 換了小節：長度單位管到這裡為止；上一行留下的題目名稱也作廢
+      hkM = syncHeadKey(segs); hkL = syncHeadKey(t);
+      hk = known(hkM) ? syncCanon(hkM) : known(hkL) ? syncCanon(hkL) : hkM;      // 小節名稱：接起來的認得就用接起來的，不然用最後那一行（「床面相關」＋「身體及空間量測」）
+      wl0 = SYNC_HEADS.has(hk) || SYNC_CONT.has(hk) || SYNC_GRID.has(hk);
       continue;
     }
-    if (!inSec || !ok(b)) continue;
-    const under = wl0 && syncUnder(hb, b);                         // 一般的方框、填空：要真的歸這個白名單小節管，
-    wl = under || SYNC_LEADS.has(syncHeadKey(ownLead(b) || b.cont || ""));      // 或是題目名稱在白名單裡（連同它換到下一行的選項），才同步。身體尺寸另外依名稱認，不看這個
+    prevHead = null;
+    if (!inSec) { pend = ""; continue; }
+    if (b.kind === "q" && b.altOnly) { pend = syncHeadKey(ownLead(b) || syncBare(b.text)); continue; }      // 自己一行的題目名稱（「認知/判斷能力」）：給下一行用
+    const pend0 = pend; pend = "";
+    if (!inSec || !(ok(b) || (ok0(b) && b.grid && SYNC_GRID.has(hk)))) continue;      // 表格裡一列一題的勾選表：只有日常活動能力那張要
+    const under = wl0 && (!SYNC_GRID.has(hk) || !!b.grid) && syncUnder(hb, b);      // 一般的方框、填空：要真的歸這個白名單小節管（日常活動能力那幾個名稱只認表格列），
+    const ck = syncHeadKey(b.cont || ""), lead0 = syncHeadKey(ownLead(b) || b.title || "") || (!ck && SYNC_LEADS.has(pend0) ? pend0 : "");
+    const L = lead0 && lead0 !== hk && lead0 !== hkM && lead0 !== hkL ? lead0 : "";      // 這一行自己的題目名稱（行首的字，或寫在上一行的）
+    wl = under || SYNC_LEADS.has(L) || SYNC_LEADS.has(ck);         // 或是題目名稱在白名單裡（連同它換到下一行的選項），才同步。身體尺寸另外依名稱認，不看這個
+    const byLead = SYNC_LEADS.has(L) || SYNC_LEADS.has(ck);
+    if (under && SYNC_CONT.has(hk) && !byLead) { const nm = L || ck, re = SYNC_CONT_OK[hk]; wl = !!nm && !SYNC_CONT_NO.test(nm) && (!re || re.test(nm)); }      // 放了好幾題的小節：看這一行是哪一題
     if (!b.cont) qi++;                                             // 整行從方框開始、接上一題的（b.cont）跟上一題同一組
-    guard = under && !SYNC_NOGUARD.has(hk);                        // 整個小節一組（其餘是一題一組）
+    guard = under && !SYNC_NOGUARD.has(hk) && !SYNC_CONT.has(hk) && !SYNC_LEADS.has(L) && !SYNC_LEADS.has(ck);  // 整個小節一組（其餘是一題一組；依題目名稱認的那幾題自己一組）
     gk = guard ? "h" + hi : "q" + qi;
+    // D 用的題目：題目名稱在白名單的照名稱；這一行有自己的題目名稱的是「小節／名稱」；其餘就是小節
+    // 換到下一行的選項（b.cont）也帶著它那一題的名稱；同時（不是放了好幾題的小節時）也用小節名稱再認一次——有的範本「接上一行」會接錯
+    // （編號 16 脊柱的「過度後凸」被當成接「變形情況」），兩種都留著，同一份裡不唯一的會被丟掉
+    const ck0 = ck && ck !== hk && ck !== hkM && ck !== hkL ? ck : "", L2 = L || ck0;
+    const qOf = x => SYNC_LEADS.has(x) ? x : x ? (SYNC_QALIAS[hk + "／" + x] || hk + "／" + x) : hk;
+    const Qs = [qOf(L2)]; if (!L && ck0 && !SYNC_LEADS.has(ck0) && !SYNC_CONT.has(hk)) Qs.push(hk);
+    const dsig = (e, k, nm, tail) => { if (!nm) return; for (const q of Qs) { const s2 = ["D", k, q, nm].concat(tail || []).join(SYNC_SEP); e.sigs.push(s2); seen.set(s2, (seen.get(s2) || 0) + 1); } };
     const cbs = b.items.filter(x => x.type === "cb"), txs = b.items.filter(x => x.type === "txt");
     const bt = syncNorm(b.text), bare = syncBare(b.text), nth = new Map(), hasCb = cbs.length > 0;
-    const base = [head, syncNorm(b.title), syncNorm(b.rowCtx), syncNorm(b.cont), bt].join(SYNC_SEP);      // 連「接的是哪一題」一起比（「管路/造口」的「□其他：」跟診斷的「□其他：」不是同一題）
+    const base = [hk, syncNorm(b.title), syncNorm(b.rowCtx), syncNorm(b.cont), bt].join(SYNC_SEP);      // 連「接的是哪一題」一起比（「管路/造口」的「□其他：」跟診斷的「□其他：」不是同一題）
     const count = k => { const n = (nth.get(k) || 0) + 1; nth.set(k, n); return n; };
     // 長度單位「□公分 □英吋」：管它後面、同一個小節裡沒寫單位的身體尺寸。
     // 認法：整行就是「(…長度單位為：)□公分□英吋」、剛好兩個方框（照順序前面是公分、後面是英吋）；沒有自己的開頭時，上一行要是「…長度單位為：」。座椅的單位不算
@@ -5164,15 +5214,25 @@ function syncScan(model) {
     const ownerOf = new Map(); let lastCb = null;                    // 填空是哪個方框的：它前面最近的那個方框（中間沒有別的方框）；中間有分號的不算（「□徐動；對於坐姿的影響：＿」是整題共用的）
     for (const x of b.items) {
       if (x.type === "cb") lastCb = x;
-      else if (x.type === "txt") { if (/[；;]/.test(String(x.ctx || ""))) lastCb = null; if (lastCb) ownerOf.set(x, lastCb); }
+      else if (x.type === "txt") {
+        const xc = syncNorm(x.ctx).replace(/[：:]+$/, "");
+        if (/[；;]/.test(String(x.ctx || ""))) lastCb = null;
+        else if (lastCb && /其他$/.test(xc) && !/其他/.test(syncLab(lastCb.label)) && ownerOf.size && [...ownerOf.values()].includes(lastCb)) lastCb = null;      // 「□髖脫位：＿其他：＿」：後面那個「其他：」不是髖脫位的
+        if (lastCb) ownerOf.set(x, lastCb);
+      }
     }
     for (const f of txs) {
       const pick1 = !!(f.opts && f.opts.length);                     // 下拉選單（例：壓傷的分級）：當成一般填空一起同步，選項要一模一樣
       if ((f.kind !== "text" && !pick1) || f.pad || f.hidden || f.viaUni || f.cell || f.uni) continue;
       const x = syncNorm(f.ctx); if (!x) continue;
-      const d = pick1 || !SYNC_DIM_HEADS.has(hk) || SYNC_NODIM.test(hk + SYNC_SEP + x + SYNC_SEP + syncNorm(b.title) + syncNorm(b.rowCtx)) ? null : SYNC_DIMS.find(z => z.re.test(x));
+      const dimHead = SYNC_DIM_HEADS.has(hk) || SYNC_DIM_HEADS.has(hkM) || SYNC_DIM_HEADS.has(hkL);
+      const d = pick1 || !dimHead || SYNC_NODIM.test(hkM + SYNC_SEP + x + SYNC_SEP + syncNorm(b.title) + syncNorm(b.rowCtx)) ? null : SYNC_DIMS.find(z => z.re.test(x));
       if (!d) {                                                      // 一般的填空。長度單位管到的範圍裡、認不出是哪個尺寸的不同步（不知道它跟單位有沒有關係）
-        if (wl && !unit) add(f, b, "txt", ["A", "txt", base, x, count("t" + SYNC_SEP + x)].concat(pick1 ? [String(f.kind), f.opts.join("\u0002")] : []).join(SYNC_SEP), { owner: ownerOf.get(f) || null });
+        if (wl && !unit) {
+          const tail = pick1 ? [String(f.kind), f.opts.join("\u0002")] : [];      // 下拉選單：選項清單也要一樣
+          const e = add(f, b, "txt", ["A", "txt", base, x, count("t" + SYNC_SEP + x)].concat(tail).join(SYNC_SEP), { owner: ownerOf.get(f) || null });
+          dsig(e, "t", syncOpt(x, hk), tail);
+        }
         continue;
       }
       const m = RE_UNIT.exec(ci(f.next || "")), u = m ? m[1] : "";
@@ -5197,6 +5257,7 @@ function syncScan(model) {
       if (hk === SYNC_DIAG) bump("cb" + SYNC_SEP + lab);
       if (!wl) continue;
       const e = add(f, b, "cb", ["A", "cb", base, lab, count("c" + SYNC_SEP + lab)].join(SYNC_SEP));
+      dsig(e, "c", syncOpt(f.label, hk));                           // D：同一題底下選項名稱一樣
       if (hk === SYNC_DIAG && SYNC_BOX0.test(bt) && !fill.has(f) && !/[：:]$/.test(lab) && !SYNC_GENERIC.test(lab)) e.diag = "cb" + SYNC_SEP + lab;
     }
     for (const f of b.items) {
@@ -5206,6 +5267,7 @@ function syncScan(model) {
       let own = null; for (const c of cbs) if (before(c, t0)) own = c;      // 這一組框選是哪一個方框的（「□中風偏癱(左/右)」）：文件裡排在它前面最近的那個方框，而且那個方框的名稱裡有這幾個字
       if (own && !syncNorm(own.label).includes(lab)) own = null;
       const e = add(f, b, "alt", ["A", "alt", base, cx, lab, count("a" + SYNC_SEP + cx + SYNC_SEP + lab)].join(SYNC_SEP), { owner: own });
+      { const pre = own ? syncOpt(own.label, hk) : cx; if (pre) dsig(e, "a", pre + SYNC_SEP + lab); }
       if (hk === SYNC_DIAG && cx && SYNC_BOX0.test(bt)) { e.diag = "alt" + SYNC_SEP + cx + SYNC_SEP + lab; bump(e.diag); }
     }
   }
@@ -5354,18 +5416,19 @@ function syncApply(model, values, no, srcs, ctx) {
   // 二、一般的方框、填空、框選：一組一起看、一組一起帶
   const gst = new Map();                                           // 來源那一份某一組的狀態（算過的記著）
   const srcState = (s, xg) => { let m = gst.get(s); if (!m) gst.set(s, m = new Map()); if (!m.has(xg)) m.set(xg, { st: syncGroupState(s, xg), has: syncGroupHas(s, xg) }); return m.get(xg); };
+  const rev = new Map(), told = new Map();                         // rev：每一份來源裡，這一份對得到的格子；told：每一份來源已經寫過「這一份沒有這一格」的組（同一種範本的幾份共用同一份掃描結果，所以要分來源記）
+  const revOf = s => { let r = rev.get(s); if (!r) { rev.set(s, r = new Set()); for (const e of scan.ents.values()) { const x = syncFind(s, e); if (x) r.add(x.f.id); } } return r; };
   for (const g of scan.groups.values()) {
     const state = syncGroupState(me, g), e0 = g.ents[0];
-    const pics = [], blind = [];
+    const pics = [];
     for (const s of srcs) {
-      const p = new Map(); let any = false;
+      const p = new Map(), xgs = new Set(); let any = false;
       for (const e of g.ents) {
         const x = syncFind(s, e), xg = x ? s.scan.groups.get(x.gk) : null; if (!xg) continue;
         const z = srcState(s, xg); if (z.st !== "own") continue;                    // 那一份的這一組不是它自己填的（帶進來的、或沒填）：不算
-        p.set(e.f.id, syncVal(s, x)); if (z.has) any = true;
+        p.set(e.f.id, syncVal(s, x)); xgs.add(xg); if (z.has) any = true;
       }
-      if (!any) continue;                                          // 那一份在這一組勾了或填了東西，才算它答了；它答了卻沒勾的選項＝它說「不是」
-      if (!g.loose && p.size < g.ents.length) blind.push(s); else pics.push({ s, p });      // 它答了，但題目跟這一份整組對不齊：沒辦法確認它說了什麼
+      if (any) pics.push({ s, p, xgs });                                // 那一份在這一組勾了或填了東西，才算它答了；它答了卻沒勾的選項＝它說「不是」。只對得上一部分也算（v19）
     }
     if (state === "own") {                                         // 這一組你自己動過：整組算你的；只看要不要提醒
       for (const e of g.ents) {
@@ -5378,31 +5441,78 @@ function syncApply(model, values, no, srcs, ctx) {
       }
       continue;
     }
-    const want = new Map(), from = new Map(); let clash = false;
+    const want = new Map(), from = new Map(), split = new Set(); let clash = false;
     for (const { s, p } of pics) for (const [id, v] of p) {
-      if (want.has(id) && want.get(id) !== v) clash = true; else want.set(id, v);
+      if (want.has(id) && want.get(id) !== v) split.add(id); else want.set(id, v);
       if (v !== false && v !== "") { if (!from.has(id)) from.set(id, []); from.get(id).push(s.rid); }
     }
-    if (!pics.length || clash || blind.length) {                   // 現在沒有人答這一組、答的不一樣、或有一份對不齊（不能拿別份的來拼）：不帶；之前帶進來的收回（畫面上寫「沒有帶」，格子裡就不能留著舊的）
+    // 不一樣：一般的題目（選項互斥）整組不帶；病名那一題每個病名各自獨立，只有說法不一樣的那幾個不帶，其餘照常（v19）
+    if (split.size) { if (!g.loose) clash = true; else for (const id of split) want.delete(id); }
+    if (!pics.length || clash) {                                   // 現在沒有人答這一組、或答的不一樣：不帶；之前帶進來的收回（畫面上寫「沒有帶」，格子裡就不能留著舊的）
       for (const e of g.ents) if (syncValid(me, e.f)) { if (e.t === "cb") dropCb(e.f, e); else dropTxt(e); }
-      if (blind.length) st.diffs.push({ id: e0.f.id, e: e0, gk: g.gk, kind: "blind", say: blind.map(s => s.tag) });
-      else if (clash) st.diffs.push({ id: e0.f.id, e: e0, gk: g.gk, kind: "clash", say: pics.map(x => x.s.tag) });
+      if (clash) st.diffs.push({ id: e0.f.id, e: e0, gk: g.gk, kind: "clash", say: pics.map(x => x.s.tag) });
       continue;
     }
+    const part = [], lack = new Set(), eff = new Map();             // part：說「是」卻沒辦法確認的格子（有一份答了這一組、卻沒有這一格）；eff：每一格這一次真的要帶的值
     for (const e of g.ents) {
-      const f = e.f, m = syncValid(me, f), rids = from.get(f.id);
-      // 病名那一題裡，不是依名稱對的格子（「□其他：＿」這種要整行一樣才對得上的）：答了這一題的每一份都要對得上這一格才帶，免得漏看對不上的那一份寫了什麼
-      const v = g.loose && !e.sigs.some(s2 => s2[0] === "B") && !pics.every(x => x.p.has(f.id)) ? undefined : want.get(f.id);
+      const f = e.f, w = want.get(f.id);
+      // 說「是」的那一格（勾了或填了）：答了這一組的每一份都要有這一格才算數；有一份沒有＝不知道它對這一格怎麼說，這一格不帶、之前帶進來的收回。
+      // 病名（依名稱對的那幾格）除外：各份的病名清單本來就不同，別份沒有這個病名不算它說「不是」
+      const free = g.loose && e.sigs.some(s2 => s2[0] === "B"), conf = free || pics.every(x => x.p.has(f.id));
+      if (!conf && (w === true || (typeof w === "string" && w !== ""))) { part.push(e); for (const x of pics) if (!x.p.has(f.id)) lack.add(x.s.tag); }
+      eff.set(f.id, conf ? w : undefined);
+    }
+    // 填空、框選在這一份屬於某個方框，答的那幾份卻都沒有那個方框（例如 15 號髖部的「其他：＿」前面沒有□）：
+    // 不替它勾方框、字也不帶，但要寫出來，不能靜默掉（v19）
+    for (const e of g.ents) {
+      if (e.t === "cb" || !e.owner || want.has(e.owner.id)) continue;
+      const v = eff.get(e.f.id); if (typeof v !== "string" || v === "") continue;
+      if (!part.includes(e)) part.push(e);
+      for (const x of pics) if (!x.p.has(e.owner.id)) lack.add(x.s.tag);
+      eff.set(e.f.id, undefined);
+    }
+    for (const e of g.ents) {
+      const f = e.f, m = syncValid(me, f), rids = from.get(f.id), v = eff.get(f.id);
       if (e.t === "cb") {
         if (v === true) { if (!get(f)) { put(f, true); st.n++; } if (!m || !rids.includes(m.rid)) mark(f, rids[0], "1"); }
         else if (m) dropCb(f, e);
         continue;
       }
-      if (typeof v === "string" && v !== "" && (!e.owner || want.get(e.owner.id) === true)) {      // 是某個方框的填空、框選：那個方框也帶進來了才帶
+      if (typeof v === "string" && v !== "" && (!e.owner || eff.get(e.owner.id) === true)) {      // 是某個方框的填空、框選：那個方框這一次也真的帶進來才帶
         const raw = String(get(f) == null ? "" : get(f));
         if (raw !== v) { put(f, v); if (raw.trim() === "") st.n++; else { st.upd++; st.log.push({ k: "upd", e }); } }
         if (!m || !rids.includes(m.rid) || m.v !== v) mark(f, rids[0], v);
       } else if (m) dropTxt(e);
+    }
+    if (part.length) st.diffs.push({ id: part[0].f.id, e: part[0], gk: g.gk, kind: "part", say: [...lack], names: [...new Set(part.map(syncName))] });
+    // 來源那一份在同一組勾了、填了，這一份卻根本沒有那一格（例如 15 髖部的「屈曲變形」，01 沒有這個選項）：沒辦法帶，也要寫出來，不能靜默掉（v19）
+    const extra = [], hasVal = v => v === true || (typeof v === "string" && v !== "");
+    const lab = x => syncLab(x).replace(/[：:，,]+$/, "").replace(/[(（]$/, "").replace(/\(([^()]+)$/, "($1)").replace(/（([^（）]+)$/, "（$1）");      // 去尾端標點、補回被截斷的右括號
+    for (const { s, xgs } of pics) {
+      const r = revOf(s), nm = []; let ts = told.get(s); if (!ts) told.set(s, ts = new Set());
+      for (const xg of xgs) {
+        if (ts.has(xg)) continue; ts.add(xg);
+        for (const y of xg.ents) {
+          if (r.has(y.f.id) || y.t === "dim") continue;
+          const v = syncVal(s, y); if (!hasVal(v)) continue;
+          if (y.t === "cb") {
+            // 這個方框後面的填空、框選有內容：那一格對得到的話已經帶過去了（例：01 的「□其他：右髖…」帶到 15 沒有□的「其他：＿」），對不到的話下面會連內容一起寫——方框本身不另寫
+            if (xg.ents.some(c => c !== y && c.owner === y.f && hasVal(syncVal(s, c)))) continue;
+            nm.push(lab(y.f.label) || syncName(y));
+          } else {
+            // 框選存的是第幾個：換回選項的字（只認數字；對不到選項的不寫）。填空用它自己的名稱（一個方框後面有好幾格填空時才分得出來），框選用所屬方框的名稱
+            const what = y.t === "alt" ? String(v).split(",").map(t => t.trim()).filter(t => /^\d+$/.test(t)).map(i => y.f.parts && y.f.parts[+i] ? y.f.parts[+i].text : "").filter(Boolean).join("/") : syncCut(v, 10);
+            const base = y.t === "txt" ? syncName(y) : (y.owner && lab(y.owner.label)) || syncName(y);
+            nm.push(what ? base + "「" + what + "」" : base);
+          }
+        }
+      }
+      if (nm.length) extra.push({ tag: s.tag, names: [...new Set(nm)] });
+    }
+    if (extra.length) st.diffs.push({ id: e0.f.id, e: e0, gk: g.gk, kind: "extra", extra });
+    if (split.size) {                                              // 病名說法不一樣的那幾個：用病名寫（框選、填空寫它所屬的病名）；只列有那一格的報告
+      const es = g.ents.filter(e => split.has(e.f.id)), nmOf = e => e.owner ? syncLab(e.owner.label).replace(/\(([^()]*)$/, "($1)") : e.t === "txt" ? syncName(e) : syncLab(e.f.label).replace(/\(([^()]*)$/, "($1)");
+      st.diffs.push({ id: es[0].f.id, e: es[0], gk: g.gk, kind: "split", say: pics.filter(x => es.some(e => x.p.has(e.f.id))).map(x => x.s.tag), names: [...new Set(es.map(nmOf))] });
     }
   }
   // 三、身體尺寸（連同旁邊的量法小方框）。單位對好之後才看數字。offers＝其他報告自己填的、單位相同的
@@ -5579,7 +5689,8 @@ function syncPaint() {
     for (const [t, names] of car) lines.push("從" + t + " 帶入" + (names.size ? "：" + [...names].join("、") : "") + "。你改了就算你的，不會再跟著變");
     const gk = scan.bgk.get(b);                                    // 一組的提醒：這一組的每一張卡片下面都寫
     for (const d of st.diffs) if (d.gk ? d.gk === gk : ids.has(d.id)) lines.push(d.kind === "mine" ? nm(d) + "跟" + d.say.join("、") + " 填的不一樣（你填的沒有動）"
-      : d.kind === "blind" ? nm(d) + d.say.join("、") + " 有填，但它的題目跟這一份不完全一樣，沒辦法確認，沒有帶" : nm(d) + "其他報告填的不一樣（" + d.say.join("、") + "），沒有帶");
+      : d.kind === "part" ? "「" + syncCut(d.names.join("、"), 30) + "」：" + d.say.join("、") + " 沒有這一格，沒辦法確認，這幾格沒有帶（其餘照常帶入）" : d.kind === "split" ? "「" + syncCut(d.names.join("、"), 30) + "」其他報告填的不一樣（" + d.say.join("、") + "），這幾個沒有帶（其餘照常帶入）"
+      : d.kind === "extra" ? d.extra.map(x => x.tag + " 還有「" + syncCut(x.names.join("、"), 30) + "」").join("；") + "：這一份沒有這一格，沒有帶，請自己看要不要補" : nm(d) + "其他報告填的不一樣（" + d.say.join("、") + "），沒有帶");
     for (const x of st.held) if (ids.has(x.id)) lines.push("「" + syncName(x.e) + "」：" + whyHeld(x));
     h.textContent = lines.join("\n");
   }
@@ -5589,8 +5700,12 @@ function syncPaint() {
     if (nCar) parts.push("這一份有 " + nCar + " 格是從這位個案的其他報告帶進來的（金色外框、下面寫「從編號…帶入」），請看一下。你改了就算你的，不會再跟著變。");
     if (st.paused) parts.push("這位個案有 " + st.paused + " 份報告這一次讀不出來，所以這一次沒有同步；已經帶進來的內容原封不動。把填寫器關掉重開再試；還是一樣請回報。");
     const names = k => syncCut([...new Set(st.diffs.filter(d => k(d.kind)).map(d => syncName(d.e)))].join("、"), 60);
-    if (names(k => k !== "blind")) parts.push("有幾題跟其他報告填的不一樣，沒有帶（你自己填的不會動）：" + names(k => k !== "blind"));
-    if (names(k => k === "blind")) parts.push("有幾個小節其他報告有填、但題目跟這一份不完全一樣，沒辦法確認，沒有帶：" + names(k => k === "blind"));
+    const isDiff = k => k !== "part" && k !== "split" && k !== "extra";
+    if (names(isDiff)) parts.push("有幾題跟其他報告填的不一樣，沒有帶（你自己填的不會動）：" + names(isDiff));
+    const sp = [...new Set([].concat.apply([], st.diffs.filter(d => d.kind === "split").map(d => d.names)))];
+    if (sp.length) parts.push("有幾個病名其他報告填的不一樣，那幾個沒有帶：" + syncCut(sp.join("、"), 60));
+    if (names(k => k === "part")) parts.push("有幾題只有部分報告有那一格、沒辦法確認，那幾格沒有帶：" + names(k => k === "part") + "（看那一題下面的說明）");
+    if (names(k => k === "extra")) parts.push("有幾題其他報告勾了這一份沒有的選項，沒有帶：" + names(k => k === "extra") + "（看那一題下面的說明）");
     const logged = k => [...new Set(st.log.filter(x => x.k === k).map(x => syncName(x.e)))].join("、");
     if (logged("upd")) parts.push("這一次跟著其他報告改了（之前帶入、你沒動過的）：" + syncCut(logged("upd"), 60) + "。");
     if (logged("clr")) parts.push("這一次收回了（之前帶入、你沒動過的；其他報告現在沒有對得上的答案）：" + syncCut(logged("clr"), 60) + "。");
