@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-G20MUpSfYg/0Pz2ZsSA8cBtCjmD2x9iJWMS6r4sEAwE=' 'sha256-DZ9X/w5IhhW2jTlrxvTUMk0n7+ZuettxWJryMUk5ogI='; style-src 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; manifest-src 'self'; connect-src 'self' https://*.ts.net:*; worker-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-SbZOKT4X+VP/SwYPueSLTRszdzTW2i4KDAhc/hzGjfA=' 'sha256-71iTqSifj0Ap71uVWWvxdIQ3qygkWksUHySxyld6654='; style-src 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; manifest-src 'self'; connect-src 'self' https://*.ts.net:*; worker-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <title>輔具報告填寫器</title>
 <link rel="manifest" href="manifest.webmanifest">
@@ -129,6 +129,15 @@ body.phmode .phrow,.phrow.show{display:block}
 .card.addctl{background:var(--cream);border-style:dashed;padding:8px 12px}
 .xrowbar{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:10px;font-size:12px;color:var(--muted)}
 .card.gone{opacity:.32}
+/* ── 章節目錄（v20）：先看章節格子，點進去只顯示那一章 ── */
+.secgrid{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin:10px 0}
+.sectile{background:var(--card);border:1.5px solid var(--line);border-radius:13px;padding:13px 12px;min-height:92px;cursor:pointer;
+  display:flex;flex-direction:column;justify-content:space-between;text-align:left;color:var(--fg)}
+.sectile .t{font-weight:700;font-size:15px;line-height:1.45;word-break:break-word}
+.sectile .s{font-size:12.5px;color:var(--muted);margin-top:6px}
+.secnav{display:flex;gap:8px;margin:18px 0 6px}
+.secnav .btn{flex:1}
+.offsec{display:none!important}
 .card.unictl{border-color:var(--gold)}
 body:not(.phmode) .card.viauni:not(.has){display:none}
 /* ── 爬梯機評估 ── */
@@ -392,7 +401,7 @@ footer .st{flex:1;font-size:12px;color:var(--muted);line-height:1.35;min-width:0
          每次匯出都從原檔重新建一份再寫，不沿用上一次改過的內容。
          有附照片時，另外只「新增」照片檔並在關聯表、類型表各加一行，原有的檔案一個位元組都不動。
    ══════════════════════════════════════════════════════════ */
-const VERSION = "v19";
+const VERSION = "v20";
 const NS_W   = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const NS_W14 = "http://schemas.microsoft.com/office/word/2010/wordml";
 const NS_MC  = "http://schemas.openxmlformats.org/markup-compatibility/2006";
@@ -3083,6 +3092,7 @@ async function startEditor(o) {              // o: {mode, ab, name, values, auto
   $("fname").textContent = o.title || o.name.replace(/\.docx$/i, "");
   $("reset").hidden = o.mode === "case";
   $("search").value = "";
+  S.secV = "grid"; S.secPrev = "grid"; S.gridY = 0; S.secY = 0;   // 從章節目錄開始（v20）
   freezeEditor(false);
   show("editor"); render();
   $("status").textContent = d.model.integ.ok ? "—" : "";
@@ -3107,20 +3117,40 @@ function render() {
     n.id = "seat-lost"; frag.appendChild(n);
   }
   if (S.sync) { const n = mk("div", "note"); n.id = "sync-note"; n.hidden = true; frag.appendChild(n); }   // 從其他報告帶入了幾格、哪幾題不一樣（v18；內容由 syncPaint 填）
-  let sn = 0;
+  for (const el of frag.children) el.dataset.sec = "top";        // 最上面的說明：分章節時只在章節目錄顯示（v20）
+  const tiles = secTiles(S.model.blocks, S.mode), grid = tiles.length >= 2 && !window.__fillerFlat;   // 有兩章以上才分章節（v20）
+  S.secTiles = grid ? tiles : null;
+  if (grid) {                                      // 章節目錄（格子）＋進到某一章時最上面的章節名稱
+    const g = mk("div", "secgrid"); g.id = "secgrid";
+    tiles.forEach((t, i) => { const x = mk("button", "sectile"); x.type = "button"; x.dataset.k = i;
+      x.appendChild(mk("div", "t", t.name)); x.appendChild(mk("div", "s", "")); x.onclick = () => secGo(i); g.appendChild(x); });
+    frag.appendChild(g);
+    const h = mk("div", "sec"); h.id = "sec-head"; h.hidden = true; frag.appendChild(h);
+  }
+  const nav = i => {                               // 每一章最下面：回上一頁、下一章
+    const d = mk("div", "secnav"); d.dataset.sec = String(i);
+    const b1 = mk("button", "btn", "回上一頁"); b1.type = "button"; b1.onclick = () => secGo("grid"); d.appendChild(b1);
+    if (i < tiles.length - 1) { const b2 = mk("button", "btn pri", "下一章 ›"); b2.type = "button"; b2.onclick = () => secGo(i + 1); d.appendChild(b2); }
+    return d;
+  };
+  let sn = 0, k = -1, ti = 0;
+  const put = el => { if (grid) el.dataset.sec = k < 0 ? "top" : String(k); frag.appendChild(el); return el; };   // 第一章之前的（只會是孤立的小標題）放在目錄上
   for (const b of S.model.blocks) {
+    let start = false;
+    if (grid && ti < tiles.length && tiles[ti].b === b) { if (k >= 0) frag.appendChild(nav(k)); k = ti++; start = true; }
     if (b.kind === "head") {
       if (!secHead(b.text)) {
-        if (b.sub) { const d = mk("div", "sub", b.text); if (b.tblNo !== undefined) d.dataset.tbl = b.tblNo; frag.appendChild(d); }   // 小標題（不是章節）
+        if (b.sub) { const d = mk("div", "sub", b.text); if (b.tblNo !== undefined) d.dataset.tbl = b.tblNo; if (start && tiles[k].own) d.classList.add("tilehead"); put(d); }   // 小標題（不是章節）；當成章節名稱的那一個，進到那一章時改寫在最上面
         continue;
       }
       const id = "s" + (sn++), d = mk("div", "sec", b.text);
-      d.id = id; frag.appendChild(d); jump.appendChild(new Option(b.text, id));
+      d.id = id; put(d); jump.appendChild(new Option(b.text, id));
       continue;
     }
     if (b.phOnly && S.mode !== "case") continue;
-    frag.appendChild(card(b));
+    put(card(b))._b = b;
   }
+  if (grid && k >= 0) frag.appendChild(nav(k));
   app.appendChild(frag);
   app.querySelectorAll(".card.delctl").forEach(x => x._paint && x._paint());   // 卡片都放上去之後，才標得出「整張刪掉」的那幾題
   app.querySelectorAll(".card.unictl, .card.viauni").forEach(x => x._tell && x._tell());   // 使用理由：會寫在哪一列的提示、逐列格子要不要顯示
@@ -3128,6 +3158,76 @@ function render() {
   seatPaint();                                    // 座椅尺寸的說明、建議值（v14）
   cushPaint(false);                               // 座墊提醒的說明列（v17）
   refreshCount(); growAll();
+  jump.hidden = !!S.secTiles;                     // 分章節時，「跳到章節」由章節格子取代（v20）
+  if (S.secTiles) {                                // 重畫之後回到原本那一頁；搜尋框還有字＝還在搜尋（加一列時呼叫端會再套一次篩選），原本那一頁照樣記著
+    const v = S.secV === "search" && $("search").value.trim() ? "search" : S.secV === "search" ? S.secPrev : S.secV;
+    secShow(v === "search" || secOk(v) ? v : "grid");
+  }
+}
+/* ── 章節目錄（v20） ──
+   一章＝「三、…」這種章節標題到下一個章節標題之前。02、17 的「基本資料」「活動需求與情境評估」前面的「一、」「二、」是 Word 自動編號、
+   文字裡沒有，第一個章節標題之前出現這幾個固定名稱也算一章（只在這裡認，不改 secHead：同步功能靠它）。
+   第一章之前還有題目、又沒有這種名稱的：那幾題算「開頭的題目」。 */
+const SEC_KNOWN = /^(?:基本資料|活動需求與情境評估|身體功能與構造及輔具使用相關評估|評估結果|規格配置建議)[：:]?$/;
+function secTiles(blocks, mode) {
+  if (!blocks.some(b => b.kind === "head" && secHead(b.text))) return [];   // 一個真正的章節標題都沒有（總結報告、適配報告）：維持一整頁
+  const out = []; let real = false, lead = null;
+  for (const b of blocks) {
+    if (b.kind === "head") {
+      const t = String(b.text || "").replace(/[\s\u3000]+/g, " ").trim();
+      if (secHead(b.text)) {                       // 格子上只寫名稱（去掉尾巴的【說明】）；進到那一章時最上面寫完整標題，【推車之使用者免填…】這種說明不能不見
+        const short = t.replace(/(?:【[^】]*】[\s\u3000]*)+$/, "").trim();
+        real = true; out.push({ b, own: true, name: short && !/^[一二三四五六七八九十]+[、．.]$/.test(short) ? short : t, full: t }); continue;
+      }
+      if (!real && SEC_KNOWN.test(t.replace(/\s+/g, ""))) { out.push({ b, own: true, name: t.replace(/[：:]$/, "") }); continue; }
+      if (!out.length && b.sub && !lead) lead = b;   // 開頭的小標題：後面真的有題目，才跟那些題目一起成為「開頭的題目」
+      continue;
+    }
+    if (b.phOnly && mode !== "case") continue;
+    if (!out.length) out.push({ b: lead || b, name: "開頭的題目" });
+  }
+  return out;
+}
+function secStat(k) {                              // 這一章有幾題、已經填了（勾了）幾題。被刪掉的表、加列的按鈕、只放照片的位置不算
+  let n = 0, on = 0;
+  for (const c of $("app").querySelectorAll('.card[data-sec="' + k + '"]')) {
+    const b = c._b; if (!b || b.delCtl || b.addCtl || b.viaUni || c.classList.contains("gone")) continue;
+    const fs = b.items.filter(f => (f.type === "cb" || f.type === "txt" || f.type === "alt") && !f.hidden && !(f.pad && !cur(f)) && !(f.viaUni && !cur(f)));
+    if (!fs.length) continue;
+    n++;
+    if (fs.some(f => { const v = cur(f); return f.type === "cb" || typeof v === "boolean" ? !!v : String(v == null ? "" : v).trim() !== ""; })) on++;
+  }
+  return { n, on };
+}
+function secPaint() {                              // 章節格子上的「已填幾題」
+  const g = $("secgrid"); if (!g) return;
+  g.querySelectorAll(".sectile").forEach(x => { const st = secStat(x.dataset.k); x.querySelector(".s").textContent = st.n ? "已填 " + st.on + "／" + st.n + " 題" : "沒有要填的題目"; });
+}
+function secShow(v) {                              // v："grid" 章節目錄／數字＝第幾章／"search" 正在搜尋（全部章節一起找）
+  const tiles = S.secTiles; if (!tiles) return;
+  S.secV = v;
+  for (const el of $("app").children) {
+    if (el.id === "secgrid") { el.hidden = v !== "grid"; continue; }
+    if (el.id === "sec-head") {                    // 用 .offsec 藏（不用 hidden）：搜尋框打空白時，搜尋會把所有 .sec 的 hidden 拿掉，不能讓它冒出來
+      el.hidden = false; el.classList.toggle("offsec", typeof v !== "number");
+      if (typeof v === "number") el.textContent = tiles[v].full || tiles[v].name;
+      continue;
+    }
+    const k = el.dataset.sec;
+    const off = v === "search" ? el.classList.contains("secnav")
+      : v === "grid" ? k !== "top"
+      : k !== String(v) || el.classList.contains("sec") || el.classList.contains("tilehead");
+    el.classList.toggle("offsec", off);
+  }
+  if (v === "grid") secPaint();
+  growAll();                                       // 剛顯示出來的文字框才量得到高度
+}
+function secOk(v) { return typeof v === "number" && !!S.secTiles && v >= 0 && v < S.secTiles.length; }   // 是不是還存在的那一章
+function secGo(v) {                                // 換到章節目錄或某一章（從目錄離開時記住捲到哪，回來時還原）
+  if (!S.secTiles) return;
+  if (S.secV === "grid") S.gridY = window.scrollY;
+  secShow(v);
+  window.scrollTo(0, v === "grid" ? (S.gridY || 0) : 0);
 }
 function delCard(b) {
   const f = b.items[0], c = mk("div", "card delctl"); c.dataset.txt = ci(b.text);
@@ -3183,7 +3283,7 @@ async function remodelWith(mutate, show) {
       Object.assign(S, prev);
       try { render(); if ($("search").value.trim()) $("search").dispatchEvent(new Event("input")); window.scrollTo(0, y); }
       catch (e2) {                                 // 連原本的都畫不出來（照理不會發生）：畫到一半的卡片不留在畫面上，改放一句說明；草稿沒有動，離開再進來就好
-        try { const app = $("app"); app.textContent = ""; app.appendChild(mk("div", "note bad", "畫面畫不出來。已經填的內容都還在：請按左上角「‹」離開這一份，再重新進來。")); } catch (e3) {}
+        try { S.secTiles = null; const app = $("app"); app.textContent = ""; app.appendChild(mk("div", "note bad", "畫面畫不出來。已經填的內容都還在：請按左上角「‹」離開這一份，再重新進來。")); } catch (e3) {}
       }
       throw e;
     }
@@ -3728,22 +3828,30 @@ addEventListener("pagehide", flush);
 $("jump").onchange = e => { const el = document.getElementById(e.target.value);
   if (el) el.scrollIntoView({ behavior: "smooth", block: "start" }); e.target.value = ""; };
 $("search").oninput = e => {
+  const y0 = window.scrollY;                       // 還沒藏題目之前先記住捲到哪（藏了之後頁面變短，位置會被壓掉）（v20）
   const q = e.target.value.trim();
   const cq = ci(q); document.querySelectorAll(".card").forEach(c => { c.hidden = !!q && !c.dataset.txt.includes(cq); });
   document.querySelectorAll(".sec,.sub").forEach(s => { s.hidden = !!q; });
+  if (S.secTiles) {                                // 分章節時（v20）
+    if (q && S.secV !== "search") { S.secPrev = S.secV; S.secY = y0; secShow("search"); window.scrollTo(0, 0); }
+    else if (q) growAll();
+    else if (S.secV === "search") { secShow(secOk(S.secPrev) ? S.secPrev : "grid"); window.scrollTo(0, S.secY || 0); }
+  }
 };
 $("reset").onclick = () => {
   if (!confirm("清空這份的所有勾選與填寫？（原本的檔案不會變）")) return;
   S.values = {}; S.auto = {}; S.no = {};
   seatApply(S.model, S.values, S.no, seatRuleNow(), true, null);   // 檔案裡本來就有身體量測：座椅尺寸的空格照樣補（v14）
   S.seatSu = seatSuNow(S.model, S.values, seatRuleNow());           // 單位也回到檔案原本勾的：換單位的提醒要拿這個比
-  S.dirty = true; flush(); render(); toast("已清空");
+  S.dirty = true; flush(); render(); if ($("search").value.trim()) $("search").dispatchEvent(new Event("input")); toast("已清空");
 };
 function freezeEditor(on) {                      // 鎖住／解開整個填寫畫面（鎖住時點不到、打不了字）
   for (const id of ["bar", "app", "foot"]) $(id).inert = !!on;
   if (on && document.activeElement && document.activeElement.blur) document.activeElement.blur();
 }
 $("ed-back").onclick = async () => {
+  if (S.secTiles && S.secV === "search") { $("search").value = ""; $("search").dispatchEvent(new Event("input")); return; }   // v20
+  if (S.secTiles && typeof S.secV === "number") { secGo("grid"); return; }
   const ses = S.ses;
   freezeEditor(true);                              // 從這一刻起不能再改，才談得上「都存好了」
   $("status").textContent = "正在存檔，請稍候…"; $("status").className = "st";
