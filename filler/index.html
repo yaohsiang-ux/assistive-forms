@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-SbZOKT4X+VP/SwYPueSLTRszdzTW2i4KDAhc/hzGjfA=' 'sha256-71iTqSifj0Ap71uVWWvxdIQ3qygkWksUHySxyld6654='; style-src 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; manifest-src 'self'; connect-src 'self' https://*.ts.net:*; worker-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-horRgUEl95omZ74d0gMboP1jUDjfe8PIpquHoRahkuE=' 'sha256-ekcwwmkOo1PJG34GwbuW/JHpLrZX3UZxlnbsRqlWHD0='; style-src 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; manifest-src 'self'; connect-src 'self' https://*.ts.net:*; worker-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <title>輔具報告填寫器</title>
 <link rel="manifest" href="manifest.webmanifest">
@@ -401,7 +401,7 @@ footer .st{flex:1;font-size:12px;color:var(--muted);line-height:1.35;min-width:0
          每次匯出都從原檔重新建一份再寫，不沿用上一次改過的內容。
          有附照片時，另外只「新增」照片檔並在關聯表、類型表各加一行，原有的檔案一個位元組都不動。
    ══════════════════════════════════════════════════════════ */
-const VERSION = "v20";
+const VERSION = "v21";
 const NS_W   = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const NS_W14 = "http://schemas.microsoft.com/office/word/2010/wordml";
 const NS_MC  = "http://schemas.openxmlformats.org/markup-compatibility/2006";
@@ -3189,13 +3189,18 @@ function secTiles(blocks, mode) {
   return out;
 }
 function secStat(k) {                              // 這一章有幾題、已經填了（勾了）幾題。被刪掉的表、加列的按鈕、只放照片的位置不算
-  let n = 0, on = 0;
+  // 換到下一行的選項（「↳ 接上一行」，b.cont）跟上一題算同一題：兩張卡任一張有填，這一題就算填了（v21）
+  let n = 0, on = 0, open = false, done = false;   // open：上一張卡是算進題數的那一題；done：那一題已經算過「已填」
+  const has = f => { const v = cur(f); return typeof v === "boolean" ? v : String(v == null ? "" : v).trim() !== ""; };   // 有沒有填（只打空白不算）
   for (const c of $("app").querySelectorAll('.card[data-sec="' + k + '"]')) {
-    const b = c._b; if (!b || b.delCtl || b.addCtl || b.viaUni || c.classList.contains("gone")) continue;
-    const fs = b.items.filter(f => (f.type === "cb" || f.type === "txt" || f.type === "alt") && !f.hidden && !(f.pad && !cur(f)) && !(f.viaUni && !cur(f)));
-    if (!fs.length) continue;
-    n++;
-    if (fs.some(f => { const v = cur(f); return f.type === "cb" || typeof v === "boolean" ? !!v : String(v == null ? "" : v).trim() !== ""; })) on++;
+    const b = c._b; if (!b || b.delCtl || b.addCtl || c.classList.contains("gone")) { open = false; continue; }
+    // 不算題的卡（逐列使用理由、沒有要填的格子）：是「接上一行」的就不打斷那一題（三行以上的題目，中間那行沒有格子也還是同一題）
+    if (b.viaUni) { if (!b.cont) open = false; continue; }
+    const fs = b.items.filter(f => (f.type === "cb" || f.type === "txt" || f.type === "alt") && !f.hidden && !(f.pad && !has(f)) && !(f.viaUni && !has(f)));
+    if (!fs.length) { if (!b.cont) open = false; continue; }
+    const filled = fs.some(has);
+    if (b.cont && open) { if (filled && !done) { done = true; on++; } continue; }
+    n++; open = true; done = filled; if (filled) on++;
   }
   return { n, on };
 }
