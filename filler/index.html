@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-horRgUEl95omZ74d0gMboP1jUDjfe8PIpquHoRahkuE=' 'sha256-ekcwwmkOo1PJG34GwbuW/JHpLrZX3UZxlnbsRqlWHD0='; style-src 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; manifest-src 'self'; connect-src 'self' https://*.ts.net:*; worker-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-jhrF8DacvZ3EPNdKdEisAAvc1043OGYNa6oo53rY3OU=' 'sha256-TH2/KBQsaKPaiHku5k7+8tkRi6B9kaVJ3nNyje0FsSQ='; style-src 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; manifest-src 'self'; connect-src 'self' https://*.ts.net:*; worker-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <title>輔具報告填寫器</title>
 <link rel="manifest" href="manifest.webmanifest">
@@ -129,6 +129,8 @@ body.phmode .phrow,.phrow.show{display:block}
 .card.addctl{background:var(--cream);border-style:dashed;padding:8px 12px}
 .xrowbar{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:10px;font-size:12px;color:var(--muted)}
 .card.gone{opacity:.32}
+.card.skipq{opacity:.45}                          /* 這一題不用填（v22） */
+.skiprow{text-align:right;margin-top:6px}
 /* ── 章節目錄（v20）：先看章節格子，點進去只顯示那一章 ── */
 .secgrid{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin:10px 0}
 .sectile{background:var(--card);border:1.5px solid var(--line);border-radius:13px;padding:13px 12px;min-height:92px;cursor:pointer;
@@ -401,7 +403,7 @@ footer .st{flex:1;font-size:12px;color:var(--muted);line-height:1.35;min-width:0
          每次匯出都從原檔重新建一份再寫，不沿用上一次改過的內容。
          有附照片時，另外只「新增」照片檔並在關聯表、類型表各加一行，原有的檔案一個位元組都不動。
    ══════════════════════════════════════════════════════════ */
-const VERSION = "v21";
+const VERSION = "v22";
 const NS_W   = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const NS_W14 = "http://schemas.microsoft.com/office/word/2010/wordml";
 const NS_MC  = "http://schemas.openxmlformats.org/markup-compatibility/2006";
@@ -3067,7 +3069,7 @@ async function startEditor(o) {              // o: {mode, ab, name, values, auto
   const d = await openDocx(o.ab, o.values);
   if (!d.model.fields.length) throw new Error("這份文件裡找不到可勾選或可填寫的欄位");
   const seatRule = await seatRuleGet();           // 座椅尺寸的加減值（v14）
-  Object.assign(S, { mode: o.mode, ab: o.ab, name: o.name, model: d.model, values: o.values || {}, auto: o.auto || {}, no: o.no || {},
+  Object.assign(S, { mode: o.mode, ab: o.ab, name: o.name, model: d.model, values: o.values || {}, auto: o.auto || {}, no: o.no || {}, skip: Object.assign({}, o.skip || {}),
                      caseId: o.caseId || "", rid: o.rid || "", outName: o.outName || "", dirty: false });
   endSession();
   // 「這一次開啟」：照片的暫存、排隊中的照片作業、縮圖網址都掛在它身上；換個案或離開後，晚到的作業一律作廢
@@ -3078,6 +3080,7 @@ async function startEditor(o) {              // o: {mode, ab, name, values, auto
   for (const k of Object.keys(S.values)) if (!ids.has(k)) delete S.values[k];
   for (const k of Object.keys(S.auto)) if (!ids.has(k)) delete S.auto[k];
   for (const k of Object.keys(S.no)) if (!ids.has(k)) delete S.no[k];
+  for (const k of Object.keys(S.skip)) if (!ids.has(k)) delete S.skip[k];
   S.sync = o.sync || null;                        // 同一位個案其他報告的答案（只有從個案裡開、而且讀得出來才有；v18）
   const syncNew = S.sync ? syncApply(d.model, S.values, S.no, S.sync.srcs, S.sync) : null;   // 相同的題目帶進空格。要在座椅尺寸之前：身體尺寸帶進來，座椅尺寸才算得出來
   S.syncSt = syncNew; S.syncSeen = new Set();
@@ -3160,6 +3163,7 @@ function render() {
   refreshCount(); growAll();
   jump.hidden = !!S.secTiles;                     // 分章節時，「跳到章節」由章節格子取代（v20）
   if (S.secTiles) {                                // 重畫之後回到原本那一頁；搜尋框還有字＝還在搜尋（加一列時呼叫端會再套一次篩選），原本那一頁照樣記著
+    secMarks();                                    // 「這題不用填」按鈕（v22）
     const v = S.secV === "search" && $("search").value.trim() ? "search" : S.secV === "search" ? S.secPrev : S.secV;
     secShow(v === "search" || secOk(v) ? v : "grid");
   }
@@ -3188,21 +3192,61 @@ function secTiles(blocks, mode) {
   }
   return out;
 }
-function secStat(k) {                              // 這一章有幾題、已經填了（勾了）幾題。被刪掉的表、加列的按鈕、只放照片的位置不算
-  // 換到下一行的選項（「↳ 接上一行」，b.cont）跟上一題算同一題：兩張卡任一張有填，這一題就算填了（v21）
-  let n = 0, on = 0, open = false, done = false;   // open：上一張卡是算進題數的那一題；done：那一題已經算過「已填」
-  const has = f => { const v = cur(f); return typeof v === "boolean" ? v : String(v == null ? "" : v).trim() !== ""; };   // 有沒有填（只打空白不算）
+const secHas = f => { const v = cur(f); return typeof v === "boolean" ? v : String(v == null ? "" : v).trim() !== ""; };   // 有沒有填（只打空白不算）
+function secGroups(k) {                            // 這一章的「題」：一張算進題數的卡，加上接在它後面的「↳ 接上一行」卡（v21 起算同一題）
+  const out = []; let g = null;                    // 被刪掉的表、加列的按鈕、逐列使用理由、沒有要填的格子：不算題
   for (const c of $("app").querySelectorAll('.card[data-sec="' + k + '"]')) {
-    const b = c._b; if (!b || b.delCtl || b.addCtl || c.classList.contains("gone")) { open = false; continue; }
-    // 不算題的卡（逐列使用理由、沒有要填的格子）：是「接上一行」的就不打斷那一題（三行以上的題目，中間那行沒有格子也還是同一題）
-    if (b.viaUni) { if (!b.cont) open = false; continue; }
-    const fs = b.items.filter(f => (f.type === "cb" || f.type === "txt" || f.type === "alt") && !f.hidden && !(f.pad && !has(f)) && !(f.viaUni && !has(f)));
-    if (!fs.length) { if (!b.cont) open = false; continue; }
-    const filled = fs.some(has);
-    if (b.cont && open) { if (filled && !done) { done = true; on++; } continue; }
-    n++; open = true; done = filled; if (filled) on++;
+    const b = c._b; if (!b || b.delCtl || b.addCtl || c.classList.contains("gone")) { g = null; continue; }
+    const fs = b.viaUni ? [] : b.items.filter(f => (f.type === "cb" || f.type === "txt" || f.type === "alt") && !f.hidden && !(f.pad && !secHas(f)) && !(f.viaUni && !secHas(f)));
+    if (!fs.length) { if (b.cont && g) g.cards.push(c); else g = null; continue; }   // 三行以上的題目，中間那行沒有格子也還是同一題
+    if (b.cont && g) { g.cards.push(c); g.filled = g.filled || fs.some(secHas); continue; }
+    const k0 = b.items.find(f => f.type === "cb" || f.type === "txt" || f.type === "alt");   // 記「不用填」用的代號：這張卡的第一格（不管有沒有填，換來換去都一樣）
+    g = { c, b, key: k0.id, cards: [c], filled: fs.some(secHas) }; out.push(g);
   }
+  return out;
+}
+/* 「是否領有身心障礙證明」勾「無」、沒勾「有」→ 同一章後面的「身心障礙類別」「身心障礙程度分級」不用填（負責人 12/8）。
+   只認這幾個字：題目名稱對不上、或方框不是剛好「無」「有」兩個，就不動。 */
+const SEC_CERT = /^(?:\d+[.．、])?是否領有身心障礙證明[：:]/, SEC_CERTQ = /^(?:\d+[.．、])?身心障礙(?:類別|程度)/;
+function secAuto(gs) {
+  const out = new Set(); let no = false;
+  for (const g of gs) {
+    const t = String(g.b.text || "").replace(/[\s\u3000]+/g, "");
+    if (SEC_CERT.test(t)) {
+      const cbs = g.b.items.filter(f => f.type === "cb" && !f.hidden), y = cbs.find(f => syncLab(f.label).trim() === "有"), n0 = cbs.find(f => syncLab(f.label).trim() === "無");
+      no = cbs.length === 2 && !!y && !!n0 && cur(n0) === true && cur(y) !== true; continue;
+    }
+    if (no && SEC_CERTQ.test(t)) out.add(g);
+  }
+  return out;
+}
+function secStat(k) {                              // 這一章有幾題、已經填了（勾了）幾題；不用填的題（自動判斷的、你按「這題不用填」的）不算
+  const gs = secGroups(k), auto = secAuto(gs); let n = 0, on = 0;
+  for (const g of gs) { if (auto.has(g) || S.skip[g.key]) continue; n++; if (g.filled) on++; }
   return { n, on };
+}
+function secMarks(only) {                          // 每一題右下角的「這題不用填」按鈕、不用填的題變淡（v22；分章節時才有）。only＝只重算這一章（打字時用）
+  const app = $("app"); if (!S.secTiles) return;
+  S.secTiles.forEach((t, k) => {
+    if (only !== undefined && k !== only) return;
+    const gs = secGroups(String(k)), auto = secAuto(gs), starts = new Set(gs.map(g => g.c)), dim = new Set();
+    for (const g of gs) {
+      const why = auto.has(g) ? "auto" : S.skip[g.key] ? "me" : "";
+      for (const c of g.cards) { c.classList.toggle("skipq", !!why); if (why) dim.add(c); }
+      let row = g.c.querySelector(":scope > .skiprow");
+      if (!row) {
+        row = mk("div", "skiprow"); const nb = mk("button", "btn sm skipbtn"); nb.type = "button";
+        nb.onclick = () => { const sk = nb.dataset.skey; if (!sk) return; if (S.skip[sk]) delete S.skip[sk]; else S.skip[sk] = 1; save(); };
+        row.appendChild(nb); g.c.appendChild(row);
+      }
+      const bt = row.firstChild, txt = why === "auto" ? "勾了「無」，這題不用填" : why === "me" ? "已標不用填 ✓" : "這題不用填";
+      if (bt.textContent !== txt) bt.textContent = txt;           // 有變才改（打字時每一下都會跑到這裡）
+      if (bt.disabled !== (why === "auto")) bt.disabled = why === "auto";
+      if (bt.dataset.skey !== g.key) bt.dataset.skey = g.key;
+    }
+    app.querySelectorAll('.card[data-sec="' + k + '"] > .skiprow').forEach(r => { if (!starts.has(r.parentNode)) r.remove(); });   // 已經不是一題開頭的卡：拿掉按鈕
+    app.querySelectorAll('.card.skipq[data-sec="' + k + '"]').forEach(c => { if (!dim.has(c)) c.classList.remove("skipq"); });
+  });
 }
 function secPaint() {                              // 章節格子上的「已填幾題」
   const g = $("secgrid"); if (!g) return;
@@ -3224,7 +3268,7 @@ function secShow(v) {                              // v："grid" 章節目錄／
       : k !== String(v) || el.classList.contains("sec") || el.classList.contains("tilehead");
     el.classList.toggle("offsec", off);
   }
-  if (v === "grid") secPaint();
+  if (v === "grid") secPaint(); else secMarks(typeof v === "number" ? v : undefined);
   growAll();                                       // 剛顯示出來的文字框才量得到高度
 }
 function secOk(v) { return typeof v === "number" && !!S.secTiles && v >= 0 && v < S.secTiles.length; }   // 是不是還存在的那一章
@@ -3292,6 +3336,7 @@ async function remodelWith(mutate, show) {
       }
       throw e;
     }
+    for (const k of Object.keys(S.skip || {})) if (!ids.has(k)) delete S.skip[k];   // 「不用填」的記號：已經不在的題目（移除的那一列）一起清掉（v22）
     save();
     if ($("search").value.trim()) $("search").dispatchEvent(new Event("input"));
     const el = show && seq ? document.querySelector('.card[data-xrow="' + seq + '"]') : null;
@@ -3799,7 +3844,7 @@ const draftKey = () => S.mode === "case" ? S.caseId + "|" + S.rid : "af4:" + S.s
 let saveT = null;
 let tellT = null;
 function save() {
-  if (!S.model) return; S.dirty = true; refreshCount(); clearTimeout(saveT); saveT = setTimeout(flush, 400);
+  if (!S.model) return; S.dirty = true; refreshCount(); if (S.secTiles) secMarks(typeof S.secV === "number" ? S.secV : undefined); clearTimeout(saveT); saveT = setTimeout(flush, 400);
   clearTimeout(tellT); tellT = setTimeout(() => { if (S.model) document.querySelectorAll(".card.delctl, .card.unictl, .card.viauni").forEach(x => x._tell && x._tell()); }, 300);
 }
 /* 回傳 true＝草稿確實存進手機了（或本來就沒有要存的）；false＝沒存成功。一次只跑一個，後呼叫的排在前一個後面。 */
@@ -3809,7 +3854,7 @@ async function doFlush() {
   clearTimeout(saveT);
   if (!S.dirty || !S.model) return true;
   S.dirty = false;
-  const rec = { values: S.values, auto: S.auto, no: S.no, sha: S.sha, at: Date.now() };
+  const rec = { values: S.values, auto: S.auto, no: S.no, skip: S.skip, sha: S.sha, at: Date.now() };
   try {
     if (S.mode === "case") {
       const c = await DB.get("cases", S.caseId);
@@ -3845,7 +3890,7 @@ $("search").oninput = e => {
 };
 $("reset").onclick = () => {
   if (!confirm("清空這份的所有勾選與填寫？（原本的檔案不會變）")) return;
-  S.values = {}; S.auto = {}; S.no = {};
+  S.values = {}; S.auto = {}; S.no = {}; S.skip = {};
   seatApply(S.model, S.values, S.no, seatRuleNow(), true, null);   // 檔案裡本來就有身體量測：座椅尺寸的空格照樣補（v14）
   S.seatSu = seatSuNow(S.model, S.values, seatRuleNow());           // 單位也回到檔案原本勾的：換單位的提醒要拿這個比
   S.dirty = true; flush(); render(); if ($("search").value.trim()) $("search").dispatchEvent(new Event("input")); toast("已清空");
@@ -3916,12 +3961,12 @@ async function openDirect(file) {
     S.sha = await sha256(ab);
     let rec = null;
     try { rec = JSON.parse(localStorage.getItem("af4:" + S.sha) || "null"); } catch (e) {}
-    if (rec && rec.values && Object.keys(rec.values).length &&
+    if (rec && (Object.keys(rec.values || {}).length || Object.keys(rec.skip || {}).length) &&
         !confirm("這份檔有 " + hm(rec.at || Date.now()) + " 填到一半、還沒匯出的內容。\n\n要接著填嗎？\n（如果這次是另一位個案，請按「取消」，會丟掉那份草稿、從檔案本身重新開始）")) {
       rec = null; try { localStorage.removeItem("af4:" + S.sha); } catch (e) {}
     }
-    await startEditor({ mode: "direct", ab, name: file.name, values: rec && rec.values, auto: {}, no: rec && rec.no });
-    if (rec && Object.keys(S.values).length) toast("已接著上次的內容");
+    await startEditor({ mode: "direct", ab, name: file.name, values: rec && rec.values, auto: {}, no: rec && rec.no, skip: rec && rec.skip });
+    if (rec && (Object.keys(S.values).length || Object.keys(S.skip).length)) toast("已接著上次的內容");
   } catch (err) { toast(err.message || String(err), true); }
 }
 
@@ -5936,7 +5981,7 @@ async function loadReport(caseId, rid, live) {   // 取出模板、草稿（或�
   const ab = await DB.get("tpl", r.tplKey);
   if (!ab || await sha256(ab) !== r.tplSha) throw new Error("模板庫裡找不到這份模板的同一版，請重新匯入");
   const dr = live || (await DB.get("drafts", caseId + "|" + rid)) || {};
-  const o = { c, r, ab, values: dr.values || {}, auto: dr.auto || {}, no: dr.no || {}, saved: true };
+  const o = { c, r, ab, values: dr.values || {}, auto: dr.auto || {}, no: dr.no || {}, skip: dr.skip || {}, saved: true };
   const before = valsKey(o.values) + valsKey(o.auto);
   o.model = (await openDocx(ab, o.values)).model;
   applyAuto(o.model, o.values, o.auto, o.no, mapBasic(o.model, c));
@@ -5944,7 +5989,7 @@ async function loadReport(caseId, rid, live) {   // 取出模板、草稿（或�
   // （草稿由填寫畫面自己的存檔流程負責；這裡若回寫，會把匯出途中才打的字蓋掉）
   const editing = !!S.model && S.mode === "case" && S.caseId === caseId && S.rid === rid;   // 填寫畫面正開著這一份（例如背景在補轉 PDF）
   if (!live && !editing && (before !== valsKey(o.values) + valsKey(o.auto) || !dr.values)) {
-    try { await DB.put("drafts", caseId + "|" + rid, { values: o.values, auto: o.auto, no: o.no, sha: r.tplSha, at: Date.now() }); }
+    try { await DB.put("drafts", caseId + "|" + rid, { values: o.values, auto: o.auto, no: o.no, skip: o.skip, sha: r.tplSha, at: Date.now() }); }
     catch (e) { o.saved = false; }
   }
   return o;
@@ -5961,7 +6006,7 @@ async function openReport(rid) {
   try { if (syncScan(o.model).ents.size) sync = await syncLoad(o.c, rid); } catch (e) { sync = null; }
   if (!C || C.id !== cid) return;
   S.sha = o.r.tplSha;
-  await startEditor({ mode: "case", ab: o.ab, name: o.r.title, title: o.r.title, values: o.values, auto: o.auto, no: o.no, caseId: cid, rid,
+  await startEditor({ mode: "case", ab: o.ab, name: o.r.title, title: o.r.title, values: o.values, auto: o.auto, no: o.no, skip: o.skip, caseId: cid, rid,
                       outName: outName(o.c, o.r, "docx"), sync });
   try {                                          // 清掉沒有被任何題目用到的照片（例如加到一半 App 被關掉留下的）
     const used = new Set(), pre = cid + "|" + rid + "|ph_"; let odd = false;
@@ -6743,7 +6788,7 @@ $("st-to19").onclick = async () => {
     if (size > PH_MAX) throw new Error("帶進去之後這份報告的照片會超過上限（約 12MB），請先到報告裡刪幾張照片");
     const cc = await DB.get("cases", c.id);
     if (!cc || !cc.reports.some(x => x.rid === r.rid)) throw new Error("這份報告已經不在了");
-    await DB.put("drafts", key, { values: vals, auto: o.auto, no: o.no, sha: r.tplSha, at: Date.now() });
+    await DB.put("drafts", key, { values: vals, auto: o.auto, no: o.no, skip: o.skip, sha: r.tplSha, at: Date.now() });
     made.length = 0;                               // 草稿已經記下這些照片，不用收回
     for (const id of old) if (!seen.has(id)) { try { await DB.del("files", key + "|" + id); } catch (e) {} }
     if (empty) delete c.stairShot; else c.stairShot = shotOk ? { ok: true, key: dkey, tpl: ST.sha, at: Date.now() } : { ok: false, at: Date.now() };
